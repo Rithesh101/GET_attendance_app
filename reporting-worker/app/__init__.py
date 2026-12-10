@@ -1,0 +1,1 @@
+"""Restricted attendance reporting worker."""

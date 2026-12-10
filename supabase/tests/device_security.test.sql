@@ -1,0 +1,30 @@
+begin;
+create extension if not exists pgtap with schema extensions;
+select plan(23);
+
+select ok(not has_function_privilege('authenticated','public.record_attendance(public.attendance_action,double precision,double precision,double precision,timestamp with time zone)','execute'),'authenticated clients cannot call legacy attendance writer');
+select ok(not has_function_privilege('anon','public.record_attendance(public.attendance_action,double precision,double precision,double precision,timestamp with time zone)','execute'),'anonymous clients cannot call legacy attendance writer');
+select ok(has_function_privilege('attendance_executor','public.device_server_commit_attendance(uuid,uuid,public.attendance_action,double precision,double precision,double precision,timestamp with time zone,bigint)','execute'),'trusted Edge executor can use attendance commit');
+select ok(not has_function_privilege('authenticated','public.device_server_commit_attendance(uuid,uuid,public.attendance_action,double precision,double precision,double precision,timestamp with time zone,bigint)','execute'),'authenticated clients cannot forge a verified assertion');
+select ok(not has_function_privilege('anon','public.device_server_commit_attendance(uuid,uuid,public.attendance_action,double precision,double precision,double precision,timestamp with time zone,bigint)','execute'),'anonymous clients cannot commit attendance');
+select ok(has_function_privilege('authenticated','public.device_security_status()','execute'),'employees and admins can read filtered device status');
+select ok(has_function_privilege('authenticated','public.manage_employee_device(uuid,text,text)','execute'),'admin lifecycle entrypoint is callable and performs role checks');
+select ok(not has_table_privilege('authenticated','device_private.employee_devices','select,insert,update,delete'),'browser roles cannot read or mutate credentials');
+select ok(not has_table_privilege('anon','device_private.attendance_challenges','select,insert,update,delete'),'anonymous role cannot access challenges');
+select ok(not has_table_privilege('authenticated','public.attendance_sessions','insert'),'authenticated clients have no direct attendance insert privilege');
+select ok(not has_table_privilege('authenticated','public.attendance_sessions','update'),'authenticated clients have no direct attendance update privilege');
+select ok(not has_table_privilege('authenticated','public.attendance_sessions','delete'),'authenticated clients have no direct attendance delete privilege');
+select ok((select relrowsecurity from pg_class where oid='device_private.employee_devices'::regclass),'credential table has RLS enabled');
+select ok((select relrowsecurity from pg_class where oid='device_private.attendance_challenges'::regclass),'attendance challenge table has RLS enabled');
+select ok((select attnotnull from pg_attribute where attrelid='device_private.employee_devices'::regclass and attname='backup_eligible') and (select pg_get_constraintdef(oid) like '%backup_eligible = false%' from pg_constraint where conrelid='device_private.employee_devices'::regclass and conname='employee_devices_backup_eligible_check'),'backup-eligible credentials are prohibited and the flag is retained');
+select ok((select indexdef like '%UNIQUE INDEX one_active_device_per_employee%' and indexdef like '%status = ''ACTIVE''%' from pg_indexes where schemaname='device_private' and indexname='one_active_device_per_employee'),'database enforces at most one active device per employee');
+select ok((select indexdef like '%UNIQUE INDEX one_pending_device_per_employee%' from pg_indexes where schemaname='device_private' and indexname='one_pending_device_per_employee'),'database enforces at most one pending enrollment per employee');
+select ok((select indexdef like '%UNIQUE INDEX%' from pg_indexes where schemaname='device_private' and indexname='employee_devices_credential_id_key'),'credential identifiers are unique');
+select ok((select pg_get_functiondef('public.device_server_commit_attendance(uuid,uuid,public.attendance_action,double precision,double precision,double precision,timestamp with time zone,bigint)'::regprocedure) like '%for update%' and pg_get_functiondef('public.device_server_commit_attendance(uuid,uuid,public.attendance_action,double precision,double precision,double precision,timestamp with time zone,bigint)'::regprocedure) like '%status%ACTIVE%'),'commit locks and rechecks the device before writing');
+select ok((select pg_get_functiondef('public.device_server_issue_challenge(uuid,text,public.attendance_action)'::regprocedure) like '%gen_random_bytes%' and pg_get_functiondef('public.device_server_issue_challenge(uuid,text,public.attendance_action)'::regprocedure) like '%interval%2 minutes%'),'server challenges are random and attendance challenges expire quickly');
+select ok((select pg_get_functiondef('public.device_server_issue_challenge(uuid,text,public.attendance_action)'::regprocedure) like '%30 days%' and pg_get_functiondef('public.device_server_issue_challenge(uuid,text,public.attendance_action)'::regprocedure) like '%400 days%'),'expired challenges and old audit events have bounded retention');
+select ok((select count(*)=1 from pg_indexes where schemaname='device_private' and indexname='device_security_audit_created_idx'),'audit retention cleanup has a timestamp index');
+select ok((select pg_get_functiondef('public.device_server_issue_challenge(uuid,text,public.attendance_action)'::regprocedure) like '%rate_limited%' and pg_get_functiondef('public.device_server_issue_challenge(uuid,text,public.attendance_action)'::regprocedure) like '%return jsonb_build_object%rejected%'),'rate-limit audit is committed by returning a rejection result without raising in the same transaction');
+
+select * from finish();
+rollback;

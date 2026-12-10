@@ -1,0 +1,13 @@
+# Copy to /etc/office-attendance-reporting/worker.conf (root:office-report 0640).
+# Secret values are supplied using systemd credentials, never this file.
+REPORT_DATABASE_SSLMODE=verify-full
+REPORT_EXPECTED_PROJECT_REF=irsmmxgwzvoxlsmolhjk
+REPORT_SMTP_HOST=smtp.gmail.com
+REPORT_SMTP_PORT=587
+REPORT_SMTP_USERNAME=reports@company.example
+REPORT_SMTP_FROM=reports@company.example
+REPORT_DELIVERY_LEASE_SECONDS=1800
+REPORT_MAX_RUNTIME_SECONDS=1200
+REPORT_SMTP_TIMEOUT=30
+REPORT_LOG_LEVEL=INFO
+
