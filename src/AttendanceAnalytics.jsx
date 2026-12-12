@@ -254,10 +254,10 @@ export default function AttendanceAnalytics({ supabase, profile, employees: init
   const totalHours = completedSessions.reduce((sum, row) => sum + hours(row), 0);
   const completedDays = daySummary.counts.Completed;
   const incompleteDays = daySummary.counts.Incomplete;
-  const isApprovedLeaveDay = (employeeId, date) => leave.some(item => item.employee_id === employeeId && item.status === 'approved' && item.start_date <= date && item.end_date >= date);
   const scheduledDays = workDates.reduce((total, date) => total + activePeople.filter(person => person.is_active !== false && (!person.created_at || date >= dateKey(person.created_at)) && !isApprovedLeaveDay(person.id, date)).length, 0);
   const activeIds = new Set(activePeople.filter(person => person.is_active !== false).map(person => person.id));
   const attendanceRate = scheduledDays ? (daySummary.days.filter(row => activeIds.has(row.employee_id) && (row.status === 'Completed' || row.status === 'Incomplete')).length / scheduledDays) * 100 : 0;
+  const isApprovedLeaveDay = (employeeId, date) => leave.some(item => item.employee_id === employeeId && item.status === 'approved' && item.start_date <= date && item.end_date >= date);
   const absentCount = daySummary.counts.Absent;
   const weeklyChart = useMemo(() => {
     const buckets = new Map();
@@ -274,7 +274,7 @@ export default function AttendanceAnalytics({ supabase, profile, employees: init
       buckets.get(monday).denominator++;
     }
     return [...buckets.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([key, item]) => ({ ...item, key, value: item.denominator ? item.numerator / item.denominator * 100 : 0, tooltip: item.numerator + ' of ' + item.denominator + ' scheduled employee-days' }));
-  }, [daySummary, activePeople, workDates]);
+  }, [daySummary, activePeople, workDates, leave]);
   const dailyPresence = useMemo(() => workDates.map(date => ({ label: date.slice(5), value: new Set(metricRows.filter(r => dateKey(r.punch_in_at) === date).map(r => r.employee_id)).size, tooltip: fullDateFmt.format(new Date(date + 'T12:00:00+05:30')) })), [workDates, metricRows]);
   const employeeStats = useMemo(() => activePeople.map(person => {
     const own = completedSessions.filter(row => row.employee_id === person.id);
