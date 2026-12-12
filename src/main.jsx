@@ -9,7 +9,8 @@ import { authProfileReducer, getAuthScreenState, hasActiveAdminProfile, initialA
 import { validateNewPassword } from './passwordPolicy';
 import { getEmployeeDeviceView, registerDevice, verifyPunch } from './deviceSecurity';
 import { getScopedFeedback } from './uiFeedback';
-const DemoWorkspace = import.meta.env.DEV ? lazy(() => import('./DemoWorkspace')) : null;
+const demoPreviewEnabled = import.meta.env.DEV || import.meta.env.MODE === 'staging';
+const DemoWorkspace = demoPreviewEnabled ? lazy(() => import('./DemoWorkspace')) : null;
 const BoundaryMap = lazy(() => import('./BoundaryMap'));
 import './style.css';
 
@@ -1002,5 +1003,5 @@ function AttendanceTable({ rows, employees, admin, emptyMessage = 'No attendance
 }
 
 if ('serviceWorker' in navigator && import.meta.env.PROD) window.addEventListener('load', () => navigator.serviceWorker.register('/sw.js').catch(console.error));
-const showDemo = import.meta.env.DEV && new URLSearchParams(window.location.search).get('demo') === '1';
+const showDemo = demoPreviewEnabled && new URLSearchParams(window.location.search).get('demo') === '1';
 createRoot(document.getElementById('root')).render(<React.StrictMode>{showDemo ? <DemoWorkspace/> : <App/>}</React.StrictMode>);
