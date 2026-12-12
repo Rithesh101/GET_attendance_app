@@ -252,7 +252,7 @@ export default function AttendanceAnalytics({ supabase, profile, employees: init
   const completedSessions = metricRows.filter(row => row.punch_out_at);
   const incompleteSessions = metricRows.filter(row => !row.punch_out_at);
   const totalHours = completedSessions.reduce((sum, row) => sum + hours(row), 0);
-  const isApprovedLeaveDay = (employeeId, date) => leave.some(item => item.employee_id === employeeId && item.status === 'approved' && item.start_date <= date && item.end_date >= date);
+  function isApprovedLeaveDay(employeeId, date) { return leave.some(item => item.employee_id === employeeId && item.status === 'approved' && item.start_date <= date && item.end_date >= date); }
   const completedDays = daySummary.counts.Completed;
   const incompleteDays = daySummary.counts.Incomplete;
   const scheduledDays = workDates.reduce((total, date) => total + activePeople.filter(person => person.is_active !== false && (!person.created_at || date >= dateKey(person.created_at)) && !isApprovedLeaveDay(person.id, date)).length, 0);
