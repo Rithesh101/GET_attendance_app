@@ -26,7 +26,7 @@ function workdays(start, end, today) {
   }
   return result;
 }
-function makeDayRows(people, sessions, leave, dates) {
+function makeDayRows(people, sessions, leave, dates, today) {
   const sessionMap = new Map();
   sessions.forEach(row => {
     const key = row.employee_id + ':' + dateKey(row.punch_in_at);
@@ -189,7 +189,7 @@ export default function AttendanceAnalytics({ supabase, profile, employees: init
 
   const workDates = useMemo(() => workdays(range.start, range.end, today), [range.start, range.end, today]);
   const reportPeople = useMemo(() => page === 'attendance-log' || page === 'my-log' ? scopedPeople : activePeople, [page, scopedPeople, activePeople]);
-  const dayRows = useMemo(() => makeDayRows(reportPeople, rows, leave, workDates), [reportPeople, rows, leave, workDates]);
+  const dayRows = useMemo(() => makeDayRows(reportPeople, rows, leave, workDates, today), [reportPeople, rows, leave, workDates]);
   const daySummary = useMemo(() => aggregateDays(dayRows), [dayRows]);
   const completedSessions = rows.filter(row => row.punch_out_at);
   const incompleteSessions = rows.filter(row => !row.punch_out_at);
@@ -240,7 +240,7 @@ export default function AttendanceAnalytics({ supabase, profile, employees: init
   const myMonthHours = myMonthSessions.reduce((sum, row) => sum + hours(row), 0);
   const myMonthDays = new Set(myMonthSessions.map(row => dateKey(row.punch_in_at))).size;
   const employeeWeekStart = mondayOf(today);
-  const employeeWeekStatus = aggregateDays(makeDayRows([profile], rows, leave, workdays(employeeWeekStart, addDays(employeeWeekStart, 4), today))).counts;
+  const employeeWeekStatus = aggregateDays(makeDayRows([profile], rows, leave, workdays(employeeWeekStart, addDays(employeeWeekStart, 4), today), today)).counts;
 
   const filteredRows = useMemo(() => {
     const query = search.trim().toLowerCase();
