@@ -142,7 +142,7 @@ export default function AttendanceAnalytics({ supabase, profile, employees: init
   const isAdmin = profile?.role === 'admin';
   const isEmployee = profile?.role === 'employee';
   const scopedPeople = useMemo(() => isAdmin ? people.filter(p => p.role === 'employee') : [profile], [isAdmin, people, profile]);
-  const activePeople = useMemo(() => scopedPeople.filter(p => p.is_active !== false), [scopedPeople]);
+  const activePeople = useMemo(() => scopedPeople.filter(p => p.is_active !== false && (departmentFilter === 'all' || p.department === departmentFilter)), [scopedPeople, departmentFilter]);
   const range = useMemo(() => {
     if (page === 'weekly-hours') return { start: weekStart, end: addDays(weekStart, 4) };
     if (page === 'monthly-hours') {
@@ -187,7 +187,7 @@ export default function AttendanceAnalytics({ supabase, profile, employees: init
   useEffect(() => { setPageIndex(0); }, [page, range.start, range.end, employeeFilter, statusFilter, departmentFilter, weekFilter, search]);
 
   const workDates = useMemo(() => workdays(range.start, range.end, today), [range.start, range.end, today]);
-  const reportPeople = useMemo(() => page === 'attendance-log' ? scopedPeople : activePeople, [page, scopedPeople, activePeople]);
+  const reportPeople = useMemo(() => page === 'attendance-log' || page === 'my-log' ? scopedPeople : activePeople, [page, scopedPeople, activePeople]);
   const dayRows = useMemo(() => makeDayRows(reportPeople, rows, leave, workDates), [reportPeople, rows, leave, workDates]);
   const daySummary = useMemo(() => aggregateDays(dayRows), [dayRows]);
   const completedSessions = rows.filter(row => row.punch_out_at);
@@ -195,8 +195,8 @@ export default function AttendanceAnalytics({ supabase, profile, employees: init
   const totalHours = completedSessions.reduce((sum, row) => sum + hours(row), 0);
   const completedDays = daySummary.counts.Completed;
   const incompleteDays = daySummary.counts.Incomplete;
-  const scheduledDays = workDates.length * activePeople.length;
-  const attendanceRate = scheduledDays ? ((completedDays + incompleteDays) / scheduledDays) * 100 : 0;
+  const scheduledDays = workDates.reduce((total, date) => total + activePeople.filter(person => !person.created_at || date >= dateKey(person.created_at)).length, 0);
+  const attendanceRate = scheduledDays ? (daySummary.days.filter(row => row.status === 'Completed' || row.status === 'Incomplete').length / scheduledDays) * 100 : 0;
   const absentCount = daySummary.counts.Absent;
   const weeklyChart = useMemo(() => {
     const buckets = new Map();
