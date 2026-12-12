@@ -304,7 +304,12 @@ function App() {
         return;
       }
       if (!data) {
+        // Active-only profile RLS intentionally hides inactive accounts.
+        // A missing profile after successful authentication is therefore a
+        // hard access denial: terminate the Supabase session immediately.
+        await supabase.auth.signOut();
         dispatchAuthProfile({ type: 'PROFILE_MISSING', userId });
+        setMessage({ type: 'error', text: 'This account is inactive or is not configured. Contact your administrator.' });
         return;
       }
       if (data.id !== userId || !['admin', 'employee'].includes(data.role)) {
@@ -320,6 +325,8 @@ function App() {
         setSessions([]);
         setEmployees([]);
         setFence(null);
+        await supabase.auth.signOut();
+        setMessage({ type: 'error', text: 'This account is inactive. Contact your administrator.' });
         return;
       }
     } catch {
