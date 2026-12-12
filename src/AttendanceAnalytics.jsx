@@ -142,7 +142,7 @@ export default function AttendanceAnalytics({ supabase, profile, employees: init
   const isAdmin = profile?.role === 'admin';
   const isEmployee = profile?.role === 'employee';
   const scopedPeople = useMemo(() => isAdmin ? people.filter(p => p.role === 'employee') : [profile], [isAdmin, people, profile]);
-  const activePeople = useMemo(() => scopedPeople.filter(p => p.is_active !== false && (page !== 'admin-overview' || departmentFilter === 'all' || p.department === departmentFilter)), [scopedPeople, departmentFilter, page]);
+  const activePeople = useMemo(() => scopedPeople.filter(p => (p.is_active !== false || rows.some(row => row.employee_id === p.id)) && (page !== 'admin-overview' || departmentFilter === 'all' || p.department === departmentFilter)), [scopedPeople, rows, departmentFilter, page]);
   const range = useMemo(() => {
     if (page === 'weekly-hours') return { start: weekStart, end: addDays(weekStart, 4) };
     if (page === 'monthly-hours') {
@@ -189,10 +189,11 @@ export default function AttendanceAnalytics({ supabase, profile, employees: init
 
   const workDates = useMemo(() => workdays(range.start, range.end, today), [range.start, range.end, today]);
   const reportPeople = useMemo(() => page === 'attendance-log' || page === 'my-log' ? scopedPeople : activePeople, [page, scopedPeople, activePeople]);
-  const dayRows = useMemo(() => makeDayRows(reportPeople, rows, leave, workDates, today), [reportPeople, rows, leave, workDates]);
+  const metricRows = page === 'admin-overview' ? rows.filter(row => activePeople.some(person => person.id === row.employee_id)) : rows;
+  const dayRows = useMemo(() => makeDayRows(reportPeople, metricRows, leave, workDates, today), [reportPeople, metricRows, leave, workDates, today]);
   const daySummary = useMemo(() => aggregateDays(dayRows), [dayRows]);
-  const completedSessions = rows.filter(row => row.punch_out_at);
-  const incompleteSessions = rows.filter(row => !row.punch_out_at);
+  const completedSessions = metricRows.filter(row => row.punch_out_at);
+  const incompleteSessions = metricRows.filter(row => !row.punch_out_at);
   const totalHours = completedSessions.reduce((sum, row) => sum + hours(row), 0);
   const completedDays = daySummary.counts.Completed;
   const incompleteDays = daySummary.counts.Incomplete;
@@ -216,7 +217,7 @@ export default function AttendanceAnalytics({ supabase, profile, employees: init
     }
     return [...buckets.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([key, item]) => ({ ...item, key, value: item.denominator ? item.numerator / item.denominator * 100 : 0, tooltip: item.numerator + ' of ' + item.denominator + ' scheduled employee-days' }));
   }, [daySummary, activePeople, workDates]);
-  const dailyPresence = useMemo(() => workDates.map(date => ({ label: date.slice(5), value: new Set(rows.filter(r => dateKey(r.punch_in_at) === date && activePeople.some(person => person.id === r.employee_id)).map(r => r.employee_id)).size, tooltip: fullDateFmt.format(new Date(date + 'T12:00:00+05:30')) })), [workDates, rows, activePeople]);
+  const dailyPresence = useMemo(() => workDates.map(date => ({ label: date.slice(5), value: new Set(metricRows.filter(r => dateKey(r.punch_in_at) === date).map(r => r.employee_id)).size, tooltip: fullDateFmt.format(new Date(date + 'T12:00:00+05:30')) })), [workDates, metricRows]);
   const employeeStats = useMemo(() => activePeople.map(person => {
     const own = completedSessions.filter(row => row.employee_id === person.id);
     const ownDays = new Set(own.map(row => dateKey(row.punch_in_at))).size;
