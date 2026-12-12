@@ -315,6 +315,7 @@ function App() {
       setProfileDraft({ full_name: data.full_name || '', department: data.department || '' });
       setEmailDraft(data.email || '');
       dispatchAuthProfile({ type: 'PROFILE_LOADED', userId, profile: me });
+      setView(me.role === 'admin' ? 'admin-overview' : 'employee-dashboard');
       if (me.is_active !== true) {
         setSessions([]);
         setEmployees([]);
