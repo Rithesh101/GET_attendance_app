@@ -297,7 +297,7 @@ function App() {
     let me;
     try {
       const { data, error } = await supabase.from('profiles')
-        .select('id, full_name, email, department, role, is_active').eq('id', userId).maybeSingle();
+        .select('id, full_name, email, department, role, is_active, created_at').eq('id', userId).maybeSingle();
       if (!requestIsCurrent()) return;
       if (error) {
         dispatchAuthProfile({ type: 'PROFILE_FAILED', userId, error: 'Your profile could not be retrieved. Check your connection and try again.' });
