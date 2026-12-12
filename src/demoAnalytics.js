@@ -14,7 +14,7 @@ function random(seed) {
 const dateAdd = (value, amount) => { const d = new Date(`${value}T00:00:00Z`); d.setUTCDate(d.getUTCDate() + amount); return d.toISOString().slice(0, 10); };
 const dateParts = value => value.split('-').map(Number);
 
-export function createDemoDataset({ endDate = '2026-12-08', seed = DEMO_SEED } = {}) {
+export function createDemoDataset({ endDate = '2026-12-12', seed = DEMO_SEED } = {}) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(endDate) || !Number.isFinite(Date.parse(`${endDate}T00:00:00Z`))) throw new TypeError('Demo end date must be YYYY-MM-DD');
   const employees = PEOPLE.map(([id, full_name, department], index) => ({ id, full_name, department, email: `demo-${index + 1}@example.invalid`, role: 'employee', is_active: index !== 3 }));
   const randomValue = random(seed);
