@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Activity, ArrowDownToLine, CalendarDays, Check, ChevronLeft, ChevronRight, Clock3, Download, Filter, RefreshCw, Search, Settings2, ShieldAlert, Users } from 'lucide-react';
+import { Activity, CalendarDays, Check, ChevronLeft, ChevronRight, Clock3, Download, RefreshCw, Search, Settings2, ShieldAlert, Users } from 'lucide-react';
+import Chart from 'chart.js/auto';
 import { fetchAttendanceRange, REPORTING_TIME_ZONE } from './attendanceReports';
 
 const IST = REPORTING_TIME_ZONE;
@@ -69,32 +70,88 @@ function Panel({ title, subtitle, action, children, className = '' }) {
   return <section className={'analytics-panel ' + className}><div className="analytics-panel-head"><div><h2>{title}</h2>{subtitle && <p>{subtitle}</p>}</div>{action}</div>{children}</section>;
 }
 function BarChart({ title, subtitle, data, valueKey = 'value', labelKey = 'label', suffix = '', target = null, compact = false }) {
-  const max = Math.max(1, target || 0, ...data.map(d => Number(d[valueKey]) || 0));
-  if (!data.length) return <div className="analytics-empty">No records for this period.</div>;
-  return <div className={'analytics-bars ' + (compact ? 'compact' : '')} role="img" aria-label={title}>
-    {data.map((item, i) => <div className="analytics-bar-item" key={item.key || item[labelKey] || i} title={item.tooltip || (item[labelKey] + ': ' + (item[valueKey] || 0) + suffix)}>
-      <div className="analytics-bar-value">{Number(item[valueKey] || 0).toFixed(suffix === '%' ? 0 : 1)}{suffix}</div>
-      <div className="analytics-bar-track"><i style={{ height: Math.max(item[valueKey] ? 3 : 0, (Number(item[valueKey] || 0) / max) * 100) + '%' }}/>{target !== null && <b className="analytics-target" style={{ bottom: (target / max) * 100 + '%' }} title={'Target ' + target + suffix}/>}</div>
-      <span>{item[labelKey]}</span>
-    </div>)}
-  </div>;
+  const canvasRef = useRef(null);
+  const chartData = useMemo(() => data.map(item => ({ ...item, value: Number(item[valueKey]) || 0 })), [data, valueKey]);
+  useEffect(() => {
+    if (!canvasRef.current || !chartData.length) return undefined;
+    const labels = chartData.map(item => item[labelKey]);
+    const datasets = [{
+      type: 'bar',
+      label: title,
+      data: chartData.map(item => item.value),
+      backgroundColor: '#269b79',
+      hoverBackgroundColor: '#167a5d',
+      borderRadius: 5,
+      maxBarThickness: 30
+    }];
+    if (target !== null) datasets.push({
+      type: 'line', label: 'Target ' + target + suffix,
+      data: labels.map(() => target), borderColor: '#e39a35',
+      borderDash: [5, 4], borderWidth: 2, pointRadius: 0,
+      pointHitRadius: 8, fill: false
+    });
+    const chart = new Chart(canvasRef.current, {
+      data: { labels, datasets },
+      options: {
+        responsive: true, maintainAspectRatio: false, animation: { duration: 220 },
+        interaction: { mode: 'index', intersect: false },
+        plugins: {
+          legend: { display: target !== null, labels: { boxWidth: 10, boxHeight: 8, font: { size: 10 } } },
+          tooltip: { callbacks: { afterBody: items => { const item = chartData[items[0]?.dataIndex]; return item?.tooltip ? [item.tooltip] : []; } } }
+        },
+        scales: {
+          x: { grid: { display: false }, ticks: { color: '#8793a5', maxRotation: 0, autoSkip: true, font: { size: 9 } }, border: { display: false } },
+          y: { beginAtZero: true, suggestedMax: target || undefined, grid: { color: '#edf1f5' }, ticks: { color: '#8793a5', font: { size: 9 }, callback: value => value + suffix }, border: { display: false } }
+        }
+      }
+    });
+    return () => chart.destroy();
+  }, [chartData, labelKey, suffix, target, title]);
+  if (!chartData.length) return <div className="analytics-empty">No records for this period.</div>;
+  return <div className={'analytics-chart-canvas ' + (compact ? 'compact' : '')} role="img" aria-label={title}><canvas ref={canvasRef} aria-label={title}/></div>;
 }
 function Donut({ counts }) {
-  const entries = [{ key: 'Completed', color: '#15966b' }, { key: 'Incomplete', color: '#e6a23c' }, { key: 'Leave', color: '#6486d8' }, { key: 'Absent', color: '#dc6b75' }];
+  const canvasRef = useRef(null);
+  const entries = useMemo(() => [
+    { key: 'Completed', color: '#15966b' },
+    { key: 'Incomplete', color: '#e6a23c' },
+    { key: 'Leave', color: '#6486d8' },
+    { key: 'Absent', color: '#dc6b75' }
+  ], []);
   const total = entries.reduce((sum, item) => sum + (counts[item.key] || 0), 0);
-  let offset = 0;
+  useEffect(() => {
+    if (!canvasRef.current) return undefined;
+    const centerLabel = {
+      id: 'attendanceCenterLabel',
+      afterDraw(chart) {
+        const { ctx, chartArea } = chart;
+        if (!chartArea) return;
+        const x = (chartArea.left + chartArea.right) / 2;
+        const y = (chartArea.top + chartArea.bottom) / 2;
+        ctx.save();
+        ctx.textAlign = 'center';
+        ctx.fillStyle = '#26354d';
+        ctx.font = '800 22px Manrope, sans-serif';
+        ctx.fillText(String(total), x, y + 1);
+        ctx.fillStyle = '#8a96a8';
+        ctx.font = '10px "DM Sans", sans-serif';
+        ctx.fillText('days', x, y + 17);
+        ctx.restore();
+      }
+    };
+    const chart = new Chart(canvasRef.current, {
+      type: 'doughnut',
+      data: { labels: entries.map(item => item.key), datasets: [{ data: entries.map(item => counts[item.key] || 0), backgroundColor: entries.map(item => item.color), borderWidth: 0, hoverOffset: 5 }] },
+      plugins: [centerLabel],
+      options: {
+        responsive: true, maintainAspectRatio: true, cutout: '76%',
+        plugins: { legend: { display: false }, tooltip: { callbacks: { label: context => context.label + ': ' + context.formattedValue + ' employee-days' } } }
+      }
+    });
+    return () => chart.destroy();
+  }, [counts, entries, total]);
   return <div className="analytics-donut-wrap">
-    <svg viewBox="0 0 42 42" className="analytics-donut" role="img" aria-label={'Attendance status: ' + entries.map(x => x.key + ' ' + (counts[x.key] || 0)).join(', ')}>
-      <circle cx="21" cy="21" r="15.915" fill="none" stroke="var(--analytics-track)" strokeWidth="6"/>
-      {entries.map(item => {
-        const value = counts[item.key] || 0;
-        const length = total ? value / total * 100 : 0;
-        const circle = <circle key={item.key} cx="21" cy="21" r="15.915" fill="none" stroke={item.color} strokeWidth="6" strokeDasharray={length + ' ' + (100 - length)} strokeDashoffset={-offset} transform="rotate(-90 21 21)"><title>{item.key}: {value}</title></circle>;
-        offset += length;
-        return circle;
-      })}
-      <text x="21" y="20" textAnchor="middle" className="analytics-donut-total">{total}</text><text x="21" y="25" textAnchor="middle" className="analytics-donut-caption">days</text>
-    </svg>
+    <div className="analytics-donut-canvas"><canvas ref={canvasRef} role="img" aria-label={'Attendance status: ' + entries.map(item => item.key + ' ' + (counts[item.key] || 0)).join(', ')}/></div>
     <div className="analytics-legend">{entries.map(item => <div key={item.key}><i style={{ background: item.color }}/><span>{item.key}</span><strong>{counts[item.key] || 0}</strong></div>)}</div>
   </div>;
 }
