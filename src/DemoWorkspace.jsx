@@ -80,8 +80,18 @@ export default function DemoWorkspace() {
     const denominator=present+absent+leave;
     return {start,label:`${fmtDate(days[0])} – ${fmtDate(days.at(-1))}`,present,absent,leave,rate:denominator?Math.round(present/denominator*100):0};
   });
-  const statusItems=[{label:'Present',value:metrics.completed},{label:'Absent',value:metrics.absences},{label:'On leave',value:metrics.leave},{label:'Incomplete',value:metrics.incomplete}];
+  const periodDays=dataset.days.filter(day=>day>=startDate&&day<=today&&new Date(`${day}T00:00:00Z`).getUTCDay()>0&&new Date(`${day}T00:00:00Z`).getUTCDay()<6);
+  const statusCounts={Present:0,Absent:0,'On leave':0,Incomplete:0};
+  for(const person of employees)for(const day of periodDays){
+    const status=statusFor(person,day);
+    if(status==='Present')statusCounts.Present++;
+    else if(status==='Absent')statusCounts.Absent++;
+    else if(status==='Leave')statusCounts['On leave']++;
+    else if(status==='Incomplete')statusCounts.Incomplete++;
+  }
+  const statusItems=Object.entries(statusCounts).map(([label,value])=>({label,value}));
   const statusTotal=statusItems.reduce((n,x)=>n+x.value,0);
+  const absentCount=statusCounts.Absent;
   const toggleOverride=(person,day)=>{
     const key=`${person.id}:${day}`;
     setOverrides(current=>({...current,[key]:current[key]==='Leave'?null:'Leave'}));
@@ -95,7 +105,7 @@ export default function DemoWorkspace() {
     <header className="premium-top"><div><div className="premium-kicker"><span/> MANAGEMENT ANALYTICS <b>DEMO</b></div><h1>Attendance overview</h1><p>Weekly attendance, working-hour averages and exceptions.</p></div><div className="premium-top-actions"><span className="premium-demo-tag">SYNTHETIC DATA</span><button className="premium-export" onClick={exportCsv}>↓ Export CSV</button></div></header>
     <div className="premium-safety"><span>ⓘ</span><div><b>Demonstration workspace</b><small>Fictional employee and attendance data only. Admin leave overrides are local preview changes and are not saved to Supabase.</small></div></div>
     <section className="premium-filterbar"><div className="premium-filter-title"><b>Report filters</b><span>Change the reporting period and employee group</span></div><label>Overview range<select value={range} onChange={e=>setRange(e.target.value)}><option value="7">Last 7 days</option><option value="14">Last 14 days</option><option value="30">Last 30 days</option></select></label><label>Department<select value={department} onChange={e=>setDepartment(e.target.value)}><option value="all">All departments</option>{[...new Set(dataset.employees.map(x=>x.department))].map(x=><option key={x}>{x}</option>)}</select></label><label>Account status<select value={accountStatus} onChange={e=>setAccountStatus(e.target.value)}><option value="all">All accounts</option><option value="active">Active</option><option value="inactive">Inactive</option></select></label><button className="premium-reset" onClick={reset}>Reset</button></section>
-    <section className="premium-kpis"><article><span className="premium-kpi-icon blue">♙</span><small>Employees</small><strong>{metrics.employees}</strong><em>In selected view</em></article><article><span className="premium-kpi-icon green">✓</span><small>Present sessions</small><strong>{metrics.completed}</strong><em>Completed punch-outs</em></article><article><span className="premium-kpi-icon amber">!</span><small>Absent days</small><strong>{metrics.absences}</strong><em>Red status requires review</em></article><article><span className="premium-kpi-icon violet">◷</span><small>Avg. session duration</small><strong>{metrics.averageMinutes===null?'—':`${(metrics.averageMinutes/60).toFixed(1)}h`}</strong><em>Completed sessions only</em></article></section>
+    <section className="premium-kpis"><article><span className="premium-kpi-icon blue">♙</span><small>Employees</small><strong>{metrics.employees}</strong><em>In selected view</em></article><article><span className="premium-kpi-icon green">✓</span><small>Present sessions</small><strong>{metrics.completed}</strong><em>Completed punch-outs</em></article><article><span className="premium-kpi-icon amber">!</span><small>Absent days</small><strong>{absentCount}</strong><em>Red status requires review</em></article><article><span className="premium-kpi-icon violet">◷</span><small>Avg. session duration</small><strong>{metrics.averageMinutes===null?'—':`${(metrics.averageMinutes/60).toFixed(1)}h`}</strong><em>Completed sessions only</em></article></section>
     <section className="premium-customize"><div><b>Customize dashboard</b><small>Choose which reports and table columns are visible.</small></div><div className="premium-toggle-list">{[['weekly','Weekly log'],['weeklyAverage','Weekly average'],['monthlyAverage','Monthly average'],['trend','Weekly trend'],['employee','Employee summary'],['attendance','Status distribution']].map(([key,label])=><label key={key}><input type="checkbox" checked={visible[key]} onChange={e=>setVisible(v=>({...v,[key]:e.target.checked}))}/>{label}</label>)}</div></section>
     {visible.attendance&&<section className="premium-card premium-attendance-card"><div className="premium-card-head"><div><h2>Attendance distribution</h2><p>Present, absent, leave and incomplete records in the selected period</p></div></div><Donut items={statusItems} total={statusTotal}/></section>}
     {visible.trend&&<section className="premium-card premium-trend-card premium-trend-insight"><div className="premium-card-head"><div><h2>Weekly attendance trend</h2><p>Attendance rate by week. Absent and approved leave are separated so the team pattern is easy to interpret.</p></div></div><TrendSummary weeks={trendWeeks}/></section>}
