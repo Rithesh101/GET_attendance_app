@@ -17,7 +17,19 @@ function Donut({items,total}) {
 }
 
 function TrendSummary({weeks}) {
-  return <div className="trend-week-grid">{weeks.map(w=><article className="trend-week" key={w.start}><div><b>{w.label}</b><strong>{w.rate}%</strong></div><div className="trend-rate-track"><i style={{width:`${w.rate}%`}}/></div><small>{w.present} present · {w.absent} absent · {w.leave} leave</small></article>)}</div>;
+  return <div className="trend-week-grid">{weeks.map(w=>{
+    const total=w.present+w.absent+w.leave;
+    const pct=value=>total?value/total*100:0;
+    return <article className="trend-week" key={w.start}>
+      <div className="trend-week-heading"><div><b>{w.label}</b><small>{total} scheduled employee-days</small></div><strong>{w.rate}%<small> attendance</small></strong></div>
+      <div className="trend-stacked-track" role="img" aria-label={`${w.label}: ${w.present} present, ${w.absent} absent, ${w.leave} on leave`}>
+        <i className="trend-segment present" style={{width:`${pct(w.present)}%`}}/>
+        <i className="trend-segment absent" style={{width:`${pct(w.absent)}%`}}/>
+        <i className="trend-segment leave" style={{width:`${pct(w.leave)}%`}}/>
+      </div>
+      <div className="trend-week-legend"><span><i className="present"/>Present <b>{w.present}</b></span><span><i className="absent"/>Absent <b>{w.absent}</b></span><span><i className="leave"/>Leave <b>{w.leave}</b></span></div>
+    </article>;
+  })}</div>;
 }
 
 export default function DemoWorkspace() {
