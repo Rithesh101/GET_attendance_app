@@ -142,7 +142,7 @@ export default function AttendanceAnalytics({ supabase, profile, employees: init
   const isAdmin = profile?.role === 'admin';
   const isEmployee = profile?.role === 'employee';
   const scopedPeople = useMemo(() => isAdmin ? people.filter(p => p.role === 'employee') : [profile], [isAdmin, people, profile]);
-  const activePeople = useMemo(() => scopedPeople.filter(p => (p.is_active !== false || rows.some(row => row.employee_id === p.id)) && (page !== 'admin-overview' || departmentFilter === 'all' || p.department === departmentFilter)), [scopedPeople, rows, departmentFilter, page]);
+  const activePeople = useMemo(() => scopedPeople.filter(p => p.is_active !== false && (page !== 'admin-overview' || departmentFilter === 'all' || p.department === departmentFilter)), [scopedPeople, departmentFilter, page]);
   const range = useMemo(() => {
     if (page === 'weekly-hours') return { start: weekStart, end: addDays(weekStart, 4) };
     if (page === 'monthly-hours') {
@@ -197,7 +197,8 @@ export default function AttendanceAnalytics({ supabase, profile, employees: init
   const totalHours = completedSessions.reduce((sum, row) => sum + hours(row), 0);
   const completedDays = daySummary.counts.Completed;
   const incompleteDays = daySummary.counts.Incomplete;
-  const scheduledDays = workDates.reduce((total, date) => total + activePeople.filter(person => person.is_active !== false && (!person.created_at || date >= dateKey(person.created_at))).length, 0);
+  const isApprovedLeaveDay = (employeeId, date) => leave.some(item => item.employee_id === employeeId && item.status === 'approved' && item.start_date <= date && item.end_date >= date);
+  const scheduledDays = workDates.reduce((total, date) => total + activePeople.filter(person => person.is_active !== false && (!person.created_at || date >= dateKey(person.created_at)) && !isApprovedLeaveDay(person.id, date)).length, 0);
   const activeIds = new Set(activePeople.filter(person => person.is_active !== false).map(person => person.id));
   const attendanceRate = scheduledDays ? (daySummary.days.filter(row => activeIds.has(row.employee_id) && (row.status === 'Completed' || row.status === 'Incomplete')).length / scheduledDays) * 100 : 0;
   const absentCount = daySummary.counts.Absent;
@@ -210,7 +211,7 @@ export default function AttendanceAnalytics({ supabase, profile, employees: init
       if (row.status === 'Completed' || row.status === 'Incomplete') bucket.numerator++;
     });
     for (const person of activePeople) for (const date of workDates) {
-      if (person.created_at && date < dateKey(person.created_at)) continue;
+      if ((person.created_at && date < dateKey(person.created_at)) || isApprovedLeaveDay(person.id, date)) continue;
       const monday = mondayOf(date);
       if (!buckets.has(monday)) buckets.set(monday, { label: fmtDate(monday), value: 0, numerator: 0, denominator: 0 });
       buckets.get(monday).denominator++;
