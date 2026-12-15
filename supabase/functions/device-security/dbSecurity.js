@@ -40,8 +40,9 @@ export function createAttendanceDatabaseUrl({ databaseUrl, databaseUser, databas
   } else {
     if (api.protocol !== 'https:' || !/^[a-z0-9-]+\.supabase\.co$/i.test(api.hostname)
       || host !== `db.${api.hostname.toLowerCase()}` || port !== 5432) fail();
-    const requestedTls = db.searchParams.get('sslmode');
-    if (requestedTls && requestedTls.toLowerCase() !== 'verify-full') fail();
+    // Supabase's built-in SUPABASE_DB_URL may specify sslmode=prefer.
+    // Do not trust that weaker preference: normalize the connection to
+    // certificate- and hostname-verified TLS instead of rejecting the URL.
     db.search = '';
     db.searchParams.set('sslmode', 'verify-full');
   }
