@@ -287,10 +287,9 @@ export default function AttendanceAnalytics({ supabase, profile, employees: init
   const attentionRows = daySummary.days.filter(row => row.status === 'Incomplete' || row.status === 'Absent').sort((a, b) => b.date.localeCompare(a.date)).slice(0, 8);
   const departmentStats = useMemo(() => { const grouped = new Map(); employeeStats.forEach(person => { const key = person.department || 'Unassigned'; const item = grouped.get(key) || { label: key, total: 0, days: 0 }; item.total += person.total; item.days += person.days; grouped.set(key, item); }); return [...grouped.values()].map(item => ({ label: item.label, value: item.days ? item.total / item.days : 0, tooltip: item.label + ': ' + fmtHours(item.days ? item.total / item.days : 0) })).sort((a,b) => a.label.localeCompare(b.label)); }, [employeeStats]);
   const teamHoursByDay = useMemo(() => Array.from({ length: 5 }, (_, i) => { const date = addDays(weekStart, i); const value = completedSessions.filter(row => dateKey(row.punch_in_at) === date).reduce((sum,row) => sum + hours(row),0); return { label: ['Mon','Tue','Wed','Thu','Fri'][i], value, tooltip: fullDateFmt.format(new Date(date + 'T12:00:00+05:30')) + ': ' + fmtHours(value) }; }), [weekStart, completedSessions]);
-  const monthlyAttendanceRate = useMemo(() => daySummary.days.map(day => { const denominator = activePeople.filter(person => person.is_active !== false && (!person.created_at || day.date >= dateKey(person.created_at)) && !isApprovedLeaveDay(person.id, day.date)).length; const numerator = day.status === 'Completed' || day.status === 'Incomplete' ? 1 : 0; return { label: String(Number(day.date.slice(8))), value: denominator ? numerator / denominator * 100 : 0, tooltip: fmtDate(day.date) + ' · ' + (day.status || 'No record') }; }), [daySummary, activePeople, leave]);
+  const monthlyAttendanceRate = useMemo(() => workDates.map(date => { const scheduled = activePeople.filter(person => person.is_active !== false && (!person.created_at || date >= dateKey(person.created_at)) && !isApprovedLeaveDay(person.id, date)); const present = dayRows.filter(row => row.date === date && (row.status === 'Completed' || row.status === 'Incomplete')).length; return { label: String(Number(date.slice(8))), value: scheduled.length ? present / scheduled.length * 100 : 0, tooltip: fmtDate(date) + ' · ' + present + ' of ' + scheduled.length + ' scheduled' }; }), [workDates, activePeople, dayRows, leave]);
   const monthStartForEmployee = today.slice(0,7) + '-01';
   const employeeMonthStatus = aggregateDays(makeDayRows([profile], rows, leave, workdays(monthStartForEmployee, today, today), today)).counts;
-  const myRecentRows = [...filteredRows].sort((a,b) => b.date.localeCompare(a.date)).slice(0,5);
   const dailyHours = useMemo(() => Array.from({ length: 5 }, (_, i) => {
     const date = addDays(weekStart, i);
     return { label: ['Mon', 'Tue', 'Wed', 'Thu', 'Fri'][i], value: completedSessions.filter(row => dateKey(row.punch_in_at) === date && row.employee_id === profile.id).reduce((sum, row) => sum + hours(row), 0) };
@@ -326,6 +325,7 @@ export default function AttendanceAnalytics({ supabase, profile, employees: init
       return sort.direction === 'asc' ? cmp : -cmp;
     });
   }, [dayRows, search, employeeFilter, departmentFilter, statusFilter, weekFilter, sort, scopedPeople]);
+  const myRecentRows = [...filteredRows].sort((a,b) => b.date.localeCompare(a.date)).slice(0,5);
   const pageCount = Math.max(1, Math.ceil(filteredRows.length / pageSize));
   const visibleRows = filteredRows.slice(pageIndex * pageSize, (pageIndex + 1) * pageSize);
   const weeks = [...new Set(dayRows.map(row => mondayOf(row.date)))].sort().reverse();
@@ -358,6 +358,9 @@ export default function AttendanceAnalytics({ supabase, profile, employees: init
   async function punchAndRefresh(action) { await onPunch?.(action); await refresh(); }
   if (loading && !rows.length) return <div className="analytics-loading"><span className="spinner"/><strong>Loading attendance analytics…</strong></div>;
 
+  const onTimeSessions = metricRows.filter(row => row.punch_in_at);
+  const onTimeDays = new Set(onTimeSessions.filter(row => new Intl.DateTimeFormat('en-GB',{timeZone:IST,hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).format(new Date(row.punch_in_at)) <= '09:30').map(row => row.employee_id + ':' + dateKey(row.punch_in_at))).size;
+  const onTimeRate = onTimeSessions.length ? onTimeDays / new Set(onTimeSessions.map(row => row.employee_id + ':' + dateKey(row.punch_in_at))).size * 100 : 0;
   const header = (eyebrow, title, subtitle, controls = null) => <div className="analytics-page-heading"><div><span>{eyebrow}</span><h1>{title}</h1><p>{subtitle}</p></div><div className="analytics-heading-actions">{controls}<button className="analytics-outline-button" onClick={() => { void refresh(); onRefresh?.(); }} disabled={loading}><RefreshCw size={15}/>{loading ? 'Refreshing' : 'Refresh'}</button></div></div>;
   const logTable = <Panel title={isAdmin ? 'Attendance records' : 'My attendance records'} subtitle={filteredRows.length + ' records · all timestamps in IST'} action={<button className="analytics-primary-button" onClick={exportLog} disabled={!filteredRows.length}><Download size={15}/>Export CSV</button>}>
     <div className="analytics-filters">
