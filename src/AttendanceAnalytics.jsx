@@ -91,6 +91,7 @@ function BarChart({ title, subtitle, data, valueKey = 'value', labelKey = 'label
       pointHitRadius: 8, fill: false
     });
     const chart = new Chart(canvasRef.current, {
+      type: 'bar',
       data: { labels, datasets },
       options: {
         responsive: true, maintainAspectRatio: false, animation: { duration: 220 },
