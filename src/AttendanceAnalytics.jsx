@@ -162,9 +162,9 @@ function MonthNavigation({ value, onChange }) {
   const shift = delta => { const [y, m] = value.split('-').map(Number); const d = new Date(Date.UTC(y, m - 1 + delta, 1)); onChange(d.toISOString().slice(0, 7)); };
   return <div className="analytics-period"><button aria-label="Previous month" onClick={() => shift(-1)}><ChevronLeft size={16}/></button><input aria-label="Choose month" type="month" value={value} onChange={e => onChange(e.target.value)}/><button aria-label="Next month" onClick={() => shift(1)}><ChevronRight size={16}/></button></div>;
 }
-function ToggleCustomize({ visible, setVisible }) {
+function ToggleCustomize({ visible, setVisible, options: customOptions }) {
   const [open, setOpen] = useState(false);
-  const options = [['kpis', 'KPI cards'], ['weeklyRate', 'Weekly attendance rate'], ['dailyPresence', 'People present per day'], ['distribution', 'Attendance distribution'], ['performance', 'Employee performance'], ['attention', 'Needs attention']];
+  const options = customOptions || [['kpis', 'KPI cards'], ['weeklyRate', 'Weekly attendance rate'], ['dailyPresence', 'People present per day'], ['distribution', 'Attendance distribution'], ['performance', 'Employee performance'], ['attention', 'Needs attention']];
   return <div className="analytics-customize"><button className="analytics-outline-button" onClick={() => setOpen(v => !v)}><Settings2 size={15}/> Customize</button>{open && <div className="analytics-customize-menu"><strong>Show on overview</strong>{options.map(([key, label]) => <label key={key}><input type="checkbox" checked={visible[key] !== false} onChange={e => setVisible(v => ({ ...v, [key]: e.target.checked }))}/>{label}</label>)}</div>}</div>;
 }
 function downloadCsv(filename, headers, rows) {
@@ -194,7 +194,7 @@ export default function AttendanceAnalytics({ supabase, profile, employees: init
   const [sort, setSort] = useState({ key: 'date', direction: 'desc' });
   const [pageIndex, setPageIndex] = useState(0);
   const [pageSize, setPageSize] = useState(20);
-  const [visible, setVisible] = useState({ kpis: true, weeklyRate: true, dailyPresence: true, distribution: true, performance: true, attention: true });
+  const [visible, setVisible] = useState({ kpis: true, weeklyRate: true, dailyPresence: true, distribution: true, performance: true, attention: true, weeklyKpis: true, weeklyCharts: true, weeklyTable: true, monthlyKpis: true, monthlyCharts: true, monthlySummary: true, employeePunch: true, employeeKpis: true, employeeCharts: true, employeeLog: true, employeeAttention: true });
   const [leaveBusy, setLeaveBusy] = useState('');
   const isAdmin = profile?.role === 'admin';
   const isEmployee = profile?.role === 'employee';
