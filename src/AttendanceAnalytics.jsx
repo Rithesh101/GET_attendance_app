@@ -201,208 +201,22 @@ export default function AttendanceAnalytics({ supabase, profile, employees: init
   const scopedPeople = useMemo(() => isAdmin ? people.filter(p => p.role === 'employee') : [profile], [isAdmin, people, profile]);
   const activePeople = useMemo(() => scopedPeople.filter(p => p.is_active !== false && (page !== 'admin-overview' || departmentFilter === 'all' || p.department === departmentFilter)), [scopedPeople, departmentFilter, page]);
   const range = useMemo(() => {
-    if (page === 'weekly-hours') return { start: weekStart, end: addDays(weekStart, 4) };
-    if (page === 'monthly-hours') {
-      const [y, m] = month.split('-').map(Number);
-      const start = month + '-01'; const end = new Date(Date.UTC(y, m, 0)).toISOString().slice(0, 10);
-      return { start, end };
-    }
-    if (page === 'attendance-log' || page === 'my-log') return { start: logStart, end: logEnd };
-    if (page === 'employee-dashboard') { const monthStart = today.slice(0, 7) + '-01'; const selectedWeekEnd = addDays(weekStart, 4); return { start: weekStart < monthStart ? weekStart : monthStart, end: selectedWeekEnd > today ? selectedWeekEnd : today }; }
-    if (page === 'admin-overview') return { start: weekStart, end: addDays(weekStart, 4) };
-    return { start: overviewStart, end: overviewEnd };
-  }, [page, weekStart, month, logStart, logEnd, overviewStart, overviewEnd, today]);
-  const refresh = useCallback(async () => {
-    if (!profile?.id || !profile.is_active) return;
-    setLoading(true); setError('');
-    try {
-      let peopleRows = initialEmployees;
-      if (isAdmin) {
-        const { data, error: peopleError } = await supabase.from('profiles').select('id,full_name,email,department,role,is_active,created_at').eq('role', 'employee').order('full_name');
-        if (peopleError) throw peopleError;
-        peopleRows = data || [];
-        setPeople(peopleRows);
-      } else { peopleRows = [profile]; setPeople(peopleRows); }
-      const result = await fetchAttendanceRange(supabase, { ...dateRange(range.start, range.end), role: profile.role, employeeId: isEmployee ? profile.id : undefined });
-      const { data: leaveRows, error: leaveError } = await supabase.from('attendance_leave_overrides')
-        .select('id,employee_id,start_date,end_date,leave_type,reason,status,approved_at,actor_id')
-        .lte('start_date', range.end).gte('end_date', range.start).order('start_date', { ascending: false });
-      if (leaveError) throw leaveError;
-      setRows(result || []); setLeave(leaveRows || []);
-    } catch (e) {
-      setError(e?.message || 'Attendance analytics could not be loaded.');
-      setRows([]); setLeave([]);
-    } finally { setLoading(false); }
-  }, [supabase, profile?.id, profile?.role, profile?.is_active, isAdmin, isEmployee, range.start, range.end, initialEmployees]);
-  useEffect(() => { void refresh(); }, [refresh]);
-  useEffect(() => {
-    if (!supabase || !profile?.id) return undefined;
-    const channel = supabase.channel('attendance-analytics-' + profile.id)
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'attendance_sessions' }, () => { void refresh(); })
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'attendance_leave_overrides' }, () => { void refresh(); })
-      .subscribe();
-    return () => { void supabase.removeChannel(channel); };
-  }, [supabase, profile?.id, refresh]);
-  useEffect(() => { setPageIndex(0); }, [page, range.start, range.end, employeeFilter, statusFilter, departmentFilter, weekFilter, search]);
+    if (page === 'weekly-hours') return <div className="attendance-analytics">{header('TEAM REPORTING', 'Weekly hours', 'Compare working hours against the 8-hour daily target.', <WeekNavigation value={weekStart} onChange={setWeekStart}/>)}<div className="analytics-kpis"><StatCard icon={Clock3} label="Total hours" value={fmtHours(totalHours)} detail="Completed sessions only"/><StatCard icon={Activity} label="Average per day" value={fmtHours(completedDays ? totalHours / completedDays : 0)} detail="Per completed employee-day"/><StatCard icon={Users} label="Employees present" value={employeeStats.filter(x => x.days > 0).length + ' of ' + activePeople.length} detail="At least one completed day"/><StatCard icon={ShieldAlert} label="Long days" value={completedSessions.filter(row => hours(row) > 9).length} detail="Over 9 hours"/></div><div className="analytics-two-col"><Panel title="Average hours by department" subtitle="Completed hours per completed day"><BarChart title="Average hours by department" data={departmentStats} suffix="h" target={8}/></Panel><Panel title="Team hours per day" subtitle="Total completed hours"><BarChart title="Team hours per day" data={teamHoursByDay} suffix="h"/></Panel></div><Panel title="Hours by employee" subtitle="Daily hours compared with attendance status"><div className="analytics-table-wrap"><table className="analytics-table analytics-heat-table"><thead><tr><th>Employee</th><th>Department</th>{['Mon','Tue','Wed','Thu','Fri'].map((d,i)=><th key={d}>{d} {Number(addDays(weekStart,i).slice(8))}</th>)}<th>Total</th></tr></thead><tbody>{activePeople.map(person=>{const own=completedSessions.filter(r=>r.employee_id===person.id);const total=own.reduce((sum,r)=>sum+hours(r),0);return <tr key={person.id}><td><strong>{person.full_name}</strong></td><td>{person.department||'—'}</td>{Array.from({length:5},(_,i)=>{const date=addDays(weekStart,i);const day=own.filter(r=>dateKey(r.punch_in_at)===date).reduce((sum,r)=>sum+hours(r),0);const status=day?fmtHours(day):daySummary.days.find(d=>d.employee_id===person.id&&d.date===date)?.status||'—';return <td key={date}><span className={day?'analytics-heat-pill':'analytics-heat-pill muted'} title={person.full_name+' · '+date+' · '+(day?fmtHours(day):status)} style={day?{background:'rgba(37,99,235,'+(0.10+Math.min(day/10,1)*0.28)+')'}:{}}>{day?fmtHours(day):status}</span></td>;})}<td><strong>{fmtHours(total)}</strong></td></tr>;})}</tbody></table></div></Panel><div className="analytics-footer">Reporting timezone: Asia/Kolkata · Monday–Friday · Completed sessions only.</div></div>;
 
-  const workDates = useMemo(() => workdays(range.start, range.end, today), [range.start, range.end, today]);
-  const reportPeople = useMemo(() => page === 'attendance-log' || page === 'my-log' ? scopedPeople : activePeople, [page, scopedPeople, activePeople]);
-  const metricRows = page === 'admin-overview' ? rows.filter(row => activePeople.some(person => person.id === row.employee_id)) : rows;
-  const dayRows = useMemo(() => makeDayRows(reportPeople, metricRows, leave, workDates, today), [reportPeople, metricRows, leave, workDates, today]);
-  const daySummary = useMemo(() => aggregateDays(dayRows), [dayRows]);
-  const completedSessions = metricRows.filter(row => row.punch_out_at);
-  const incompleteSessions = metricRows.filter(row => !row.punch_out_at);
-  const totalHours = completedSessions.reduce((sum, row) => sum + hours(row), 0);
-  function isApprovedLeaveDay(employeeId, date) { return leave.some(item => item.employee_id === employeeId && item.status === 'approved' && item.start_date <= date && item.end_date >= date); }
-  const completedDays = daySummary.counts.Completed;
-  const incompleteDays = daySummary.counts.Incomplete;
-  const scheduledDays = workDates.reduce((total, date) => total + activePeople.filter(person => person.is_active !== false && (!person.created_at || date >= dateKey(person.created_at)) && !isApprovedLeaveDay(person.id, date)).length, 0);
-  const activeIds = new Set(activePeople.filter(person => person.is_active !== false).map(person => person.id));
-  const attendanceRate = scheduledDays ? (daySummary.days.filter(row => activeIds.has(row.employee_id) && (row.status === 'Completed' || row.status === 'Incomplete')).length / scheduledDays) * 100 : 0;
-  const absentCount = daySummary.counts.Absent;
-  const weeklyChart = useMemo(() => {
-    const buckets = new Map();
-    daySummary.days.forEach(row => {
-      const monday = mondayOf(row.date);
-      if (!buckets.has(monday)) buckets.set(monday, { label: fmtDate(monday), value: 0, numerator: 0, denominator: 0 });
-      const bucket = buckets.get(monday);
-      if (row.status === 'Completed' || row.status === 'Incomplete') bucket.numerator++;
-    });
-    for (const person of activePeople) for (const date of workDates) {
-      if ((person.created_at && date < dateKey(person.created_at)) || isApprovedLeaveDay(person.id, date)) continue;
-      const monday = mondayOf(date);
-      if (!buckets.has(monday)) buckets.set(monday, { label: fmtDate(monday), value: 0, numerator: 0, denominator: 0 });
-      buckets.get(monday).denominator++;
-    }
-    return [...buckets.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([key, item]) => ({ ...item, key, value: item.denominator ? item.numerator / item.denominator * 100 : 0, tooltip: item.numerator + ' of ' + item.denominator + ' scheduled employee-days' }));
-  }, [daySummary, activePeople, workDates, leave]);
-  const dailyPresence = useMemo(() => workDates.map(date => ({ label: date.slice(5), value: new Set(metricRows.filter(r => dateKey(r.punch_in_at) === date).map(r => r.employee_id)).size, tooltip: fullDateFmt.format(new Date(date + 'T12:00:00+05:30')) })), [workDates, metricRows]);
-  const employeeStats = useMemo(() => activePeople.map(person => {
-    const own = completedSessions.filter(row => row.employee_id === person.id);
-    const ownDays = new Set(own.map(row => dateKey(row.punch_in_at))).size;
-    const total = own.reduce((sum, row) => sum + hours(row), 0);
-    return { ...person, total, days: ownDays, average: ownDays ? total / ownDays : 0, difference: total - 8 * ownDays };
-  }).sort((a, b) => b.total - a.total), [activePeople, completedSessions]);
-  const statusCounts = daySummary.counts;
-  const attentionRows = daySummary.days.filter(row => row.status === 'Incomplete' || row.status === 'Absent').sort((a, b) => b.date.localeCompare(a.date)).slice(0, 8);
-  const departmentStats = useMemo(() => { const grouped = new Map(); employeeStats.forEach(person => { const key = person.department || 'Unassigned'; const item = grouped.get(key) || { label: key, total: 0, days: 0 }; item.total += person.total; item.days += person.days; grouped.set(key, item); }); return [...grouped.values()].map(item => ({ label: item.label, value: item.days ? item.total / item.days : 0, tooltip: item.label + ': ' + fmtHours(item.days ? item.total / item.days : 0) })).sort((a,b) => a.label.localeCompare(b.label)); }, [employeeStats]);
-  const teamHoursByDay = useMemo(() => Array.from({ length: 5 }, (_, i) => { const date = addDays(weekStart, i); const value = completedSessions.filter(row => dateKey(row.punch_in_at) === date).reduce((sum,row) => sum + hours(row),0); return { label: ['Mon','Tue','Wed','Thu','Fri'][i], value, tooltip: fullDateFmt.format(new Date(date + 'T12:00:00+05:30')) + ': ' + fmtHours(value) }; }), [weekStart, completedSessions]);
-  const monthlyAttendanceRate = useMemo(() => workDates.map(date => { const scheduled = activePeople.filter(person => person.is_active !== false && (!person.created_at || date >= dateKey(person.created_at)) && !isApprovedLeaveDay(person.id, date)); const present = dayRows.filter(row => row.date === date && (row.status === 'Completed' || row.status === 'Incomplete')).length; return { label: String(Number(date.slice(8))), value: scheduled.length ? present / scheduled.length * 100 : 0, tooltip: fmtDate(date) + ' · ' + present + ' of ' + scheduled.length + ' scheduled' }; }), [workDates, activePeople, dayRows, leave]);
-  const monthStartForEmployee = today.slice(0,7) + '-01';
-  const employeeMonthStatus = aggregateDays(makeDayRows([profile], rows, leave, workdays(monthStartForEmployee, today, today), today)).counts;
-  const dailyHours = useMemo(() => Array.from({ length: 5 }, (_, i) => {
-    const date = addDays(weekStart, i);
-    return { label: ['Mon', 'Tue', 'Wed', 'Thu', 'Fri'][i], value: completedSessions.filter(row => dateKey(row.punch_in_at) === date && row.employee_id === profile.id).reduce((sum, row) => sum + hours(row), 0) };
-  }), [weekStart, completedSessions, profile?.id]);
-  const weeklyEmployeeStats = employeeStats;
-  const monthSessions = rows.filter(row => dateKey(row.punch_in_at).slice(0, 7) === month && row.punch_out_at);
-  const monthHours = monthSessions.reduce((sum, row) => sum + hours(row), 0);
-  const monthDays = new Set(monthSessions.map(row => row.employee_id + ':' + dateKey(row.punch_in_at))).size;
-  const myWeeklyRows = rows.filter(row => dateKey(row.punch_in_at) >= weekStart && dateKey(row.punch_in_at) <= addDays(weekStart, 4) && row.employee_id === profile.id);
-  const myWeekCompleted = myWeeklyRows.filter(row => row.punch_out_at);
-  const myWeekHours = myWeekCompleted.reduce((sum, row) => sum + hours(row), 0);
-  const myWeekDays = new Set(myWeekCompleted.map(row => dateKey(row.punch_in_at))).size;
-  const myMonthSessions = rows.filter(row => row.employee_id === profile.id && row.punch_out_at && dateKey(row.punch_in_at).slice(0, 7) === today.slice(0, 7));
-  const myMonthHours = myMonthSessions.reduce((sum, row) => sum + hours(row), 0);
-  const myMonthDays = new Set(myMonthSessions.map(row => dateKey(row.punch_in_at))).size;
-  const employeeWeekStart = mondayOf(today);
-  const employeeWeekStatus = aggregateDays(makeDayRows([profile], rows, leave, workdays(employeeWeekStart, addDays(employeeWeekStart, 4), today), today)).counts;
+    if (page === 'monthly-hours') return <div className="attendance-analytics">{header('TEAM REPORTING', 'Monthly hours', 'Completed hours, daily averages and variance from the 8-hour target.', <MonthNavigation value={month} onChange={setMonth}/>)}<div className="analytics-kpis"><StatCard icon={Clock3} label="Total hours" value={fmtHours(totalHours)} detail="Completed sessions only"/><StatCard icon={Activity} label="Average per day" value={fmtHours(completedDays ? totalHours / completedDays : 0)} detail="Per completed day"/><StatCard icon={Check} label="Attendance rate" value={attendanceRate.toFixed(1)+'%'} detail={month+' · scheduled employee-days'}/><StatCard icon={Users} label="Completed days" value={completedDays} detail="Employee-days"/></div><div className="analytics-two-col monthly-chart-row"><Panel title="Daily attendance rate" subtitle="Workdays in the selected month"><BarChart title="Daily attendance rate" data={monthlyAttendanceRate} suffix="%"/></Panel><Panel title={monthFmt.format(new Date(month+'-01T12:00:00+05:30'))+' by status'} subtitle={activePeople.length+' employees · employee-days'}><Donut counts={statusCounts}/></Panel></div><Panel title="Employee summary" subtitle="Difference = total hours − (8 × completed days)"><div className="analytics-table-wrap"><table className="analytics-table"><thead><tr><th>Employee</th><th>Department</th><th>Completed days</th><th>Total hours</th><th>Average</th><th>Vs 8 h target</th></tr></thead><tbody>{employeeStats.map(p=><tr key={p.id}><td><strong>{p.full_name}</strong></td><td>{p.department||'—'}</td><td>{p.days}</td><td>{fmtHours(p.total)}</td><td>{fmtHours(p.average)}</td><td className={p.difference<0?'negative':'positive'}>{p.difference>0?'+':''}{fmtHours(p.difference)}</td></tr>)}</tbody></table></div></Panel><div className="analytics-footer">Reporting timezone: Asia/Kolkata · Completed sessions only.</div></div>;
 
-  const filteredRows = useMemo(() => {
-    const query = search.trim().toLowerCase();
-    return dayRows.filter(row => {
-      const person = scopedPeople.find(p => p.id === row.employee_id);
-      const matchesQuery = !query || [row.name, row.department, row.date].some(value => String(value || '').toLowerCase().includes(query));
-      const matchesEmployee = employeeFilter === 'all' || row.employee_id === employeeFilter;
-      const matchesDepartment = departmentFilter === 'all' || person?.department === departmentFilter;
-      const matchesStatus = statusFilter === 'all' || row.status.toLowerCase() === statusFilter.toLowerCase();
-      const matchesWeek = weekFilter === 'all' || mondayOf(row.date) === weekFilter;
-      return matchesQuery && matchesEmployee && matchesDepartment && matchesStatus && matchesWeek;
-    }).sort((a, b) => {
-      const left = sort.key === 'name' ? a.name : sort.key === 'duration' ? a.duration : sort.key === 'status' ? a.status : a.date;
-      const right = sort.key === 'name' ? b.name : sort.key === 'duration' ? b.duration : sort.key === 'status' ? b.status : b.date;
-      const cmp = typeof left === 'number' ? left - right : String(left).localeCompare(String(right));
-      return sort.direction === 'asc' ? cmp : -cmp;
-    });
-  }, [dayRows, search, employeeFilter, departmentFilter, statusFilter, weekFilter, sort, scopedPeople]);
-  const myRecentRows = [...filteredRows].sort((a,b) => b.date.localeCompare(a.date)).slice(0,5);
-  const pageCount = Math.max(1, Math.ceil(filteredRows.length / pageSize));
-  const visibleRows = filteredRows.slice(pageIndex * pageSize, (pageIndex + 1) * pageSize);
-  const weeks = [...new Set(dayRows.map(row => mondayOf(row.date)))].sort().reverse();
-  const departments = [...new Set(scopedPeople.map(p => p.department).filter(Boolean))].sort();
+    if (page === 'employee-dashboard') return <div className="attendance-analytics">{header('MY WORKSPACE', 'Good '+(Number(new Intl.DateTimeFormat('en-IN',{timeZone:IST,hour:'2-digit',hourCycle:'h23'}).format(new Date()))<12?'morning':'afternoon')+', '+(profile.full_name||'').split(' ')[0], 'Your attendance and hours for the selected week.', <WeekNavigation value={weekStart} onChange={setWeekStart}/>)}<div className="analytics-two-col employee-top-grid"><Panel title="Punch status" subtitle="GPS verification is required for every punch."><div className="employee-punch-card"><div><small>Today · {fmtDate(today)}</small><strong>{openSession?'Punched in':'Not punched in'}</strong><span>{openSession?'Punched in at '+fmtTime(openSession.punch_in_at):'No open attendance session'}</span></div><div className="analytics-punch-actions"><button className="analytics-primary-button" disabled={busy||!fence||!!openSession} onClick={()=>void punchAndRefresh('punch_in')}>Punch in</button><button className="analytics-primary-button" disabled={busy||!fence||!openSession} onClick={()=>void punchAndRefresh('punch_out')}>Punch out</button></div><small className="employee-gps-state">{fence?'Office GPS and registered-device verification apply.':'Office boundary is not configured.'}</small></div></Panel><Panel title={monthFmt.format(new Date(today.slice(0,7)+'-01T12:00:00+05:30'))} subtitle="Employee-days by status"><Donut counts={employeeMonthStatus}/></Panel></div><div className="analytics-kpis"><StatCard icon={Clock3} label="This week" value={fmtHours(myWeekHours)} detail={myWeekDays+' completed days'}/><StatCard icon={Activity} label="Weekly average" value={fmtHours(myWeekDays?myWeekHours/myWeekDays:0)} detail="Per completed day"/><StatCard icon={CalendarDays} label="Monthly average" value={fmtHours(myMonthDays?myMonthHours/myMonthDays:0)} detail={fmtHours(myMonthHours)+' in '+monthFmt.format(new Date(today.slice(0,7)+'-01T12:00:00+05:30'))}/><StatCard icon={ShieldAlert} label="To fix" value={attentionRows.filter(r=>r.employee_id===profile.id).length} detail="Missing punch-outs and absences" tone="warning"/></div><div className="analytics-two-col employee-lower-grid"><Panel title="My hours this week" subtitle="Completed days · 8 h target"><BarChart title="My hours this week" data={dailyHours} suffix="h" target={8}/></Panel><Panel title="My log" subtitle="Latest five workdays"><div className="analytics-table-wrap"><table className="analytics-table"><thead><tr><th>Date</th><th>Punch in</th><th>Punch out</th><th>Duration</th><th>Status</th></tr></thead><tbody>{myRecentRows.map(row=><tr key={row.id}><td>{fmtDate(row.date)}</td><td>{row.session?.punch_in_at?fmtTime(row.session.punch_in_at):'—'}</td><td>{row.session?.punch_out_at?fmtTime(row.session.punch_out_at):'—'}</td><td>{row.duration?fmtHours(row.duration):'—'}</td><td><span className={'analytics-status '+row.status.toLowerCase()}>{row.status}</span></td></tr>)}{!myRecentRows.length&&<tr><td colSpan="5"><div className="analytics-empty">No attendance records yet.</div></td></tr>}</tbody></table></div><button className="analytics-outline-button employee-view-log" onClick={()=>onRefresh?.()}>Refresh my log</button></Panel></div><Panel title="Items to fix" subtitle="Incomplete sessions and missed workdays">{attentionRows.filter(r=>r.employee_id===profile.id).length?<div className="analytics-attention-list">{attentionRows.filter(r=>r.employee_id===profile.id).map(row=><div key={row.id}><span className={'analytics-status '+row.status.toLowerCase()}>{row.status}</span><strong>{fmtDate(row.date)}</strong><small>{row.status==='Incomplete'?'Please contact your administrator to correct a missing punch-out.':'No punch-in or approved leave recorded.'}</small></div>)}</div>:<div className="analytics-empty">No items need attention.</div>}</Panel><div className="analytics-footer">Reporting timezone: Asia/Kolkata · Your records only.</div></div>;
 
-  const exportLog = () => downloadCsv('attendance-log-' + range.start + '-' + range.end + '.csv',
-    ['Name', 'Week', 'Day', 'Date', 'Punch in (IST)', 'Punch out (IST)', 'Duration', 'Status'],
-    filteredRows.map(row => [row.name, mondayOf(row.date), new Date(row.date + 'T12:00:00+05:30').toLocaleDateString('en-IN', { timeZone: IST, weekday: 'long' }), row.date, row.session?.punch_in_at ? fmtTime(row.session.punch_in_at) : '', row.session?.punch_out_at ? fmtTime(row.session.punch_out_at) : '', fmtHours(row.duration), row.status]));
+    if (page === 'my-log') return <div className="attendance-analytics">{header('EMPLOYEE WORKSPACE', 'My Log', 'Your attendance history. Only your records are visible.')}{logTable}</div>;
 
-  async function toggleLeave(row, checked) {
-    if (!isAdmin || !row.employee_id || !row.date) return;
-    const reason = window.prompt(checked ? 'Reason for approving leave on ' + row.date + ':' : 'Reason for revoking this leave:');
-    if (!reason?.trim()) return;
-    setLeaveBusy(row.id);
-    try {
-      if (checked) {
-        const { error: rpcError } = await supabase.rpc('admin_approve_leave_override', { p_employee_id: row.employee_id, p_start_date: row.date, p_end_date: row.date, p_leave_type: 'Approved leave', p_reason: reason.trim() });
-        if (rpcError) throw rpcError;
-      } else {
-        const { error: rpcError } = await supabase.rpc('admin_revoke_leave_override', { p_override_id: row.leave.id, p_reason: reason.trim() });
-        if (rpcError) throw rpcError;
-      }
-      await refresh();
-      onRefresh?.();
-    } catch (e) { setError(e?.message || 'Leave status could not be updated.'); }
-    finally { setLeaveBusy(''); }
-  }
-
-  if (!profile?.id || !profile.is_active) return <div className="analytics-empty">Your account is inactive or unavailable.</div>;
-  async function punchAndRefresh(action) { await onPunch?.(action); await refresh(); }
-  if (loading && !rows.length) return <div className="analytics-loading"><span className="spinner"/><strong>Loading attendance analytics…</strong></div>;
-
-  const onTimeSessions = metricRows.filter(row => row.punch_in_at);
-  const onTimeDays = new Set(onTimeSessions.filter(row => new Intl.DateTimeFormat('en-GB',{timeZone:IST,hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).format(new Date(row.punch_in_at)) <= '09:30').map(row => row.employee_id + ':' + dateKey(row.punch_in_at))).size;
-  const onTimeRate = onTimeSessions.length ? onTimeDays / new Set(onTimeSessions.map(row => row.employee_id + ':' + dateKey(row.punch_in_at))).size * 100 : 0;
-  const header = (eyebrow, title, subtitle, controls = null) => <div className="analytics-page-heading"><div><span>{eyebrow}</span><h1>{title}</h1><p>{subtitle}</p></div><div className="analytics-heading-actions">{controls}<button className="analytics-outline-button" onClick={() => { void refresh(); onRefresh?.(); }} disabled={loading}><RefreshCw size={15}/>{loading ? 'Refreshing' : 'Refresh'}</button></div></div>;
-  const logTable = <Panel title={isAdmin ? 'Attendance records' : 'My attendance records'} subtitle={filteredRows.length + ' records · all timestamps in IST'} action={<button className="analytics-primary-button" onClick={exportLog} disabled={!filteredRows.length}><Download size={15}/>Export CSV</button>}>
-    <div className="analytics-filters">
-      <label className="analytics-search"><Search size={15}/><input placeholder="Search employee or date" value={search} onChange={e => setSearch(e.target.value)}/></label>
-      {isAdmin && <label>Employee<select value={employeeFilter} onChange={e => setEmployeeFilter(e.target.value)}><option value="all">All employees</option>{scopedPeople.map(p => <option key={p.id} value={p.id}>{p.full_name}{p.is_active ? '' : ' (inactive)'}</option>)}</select></label>}
-      {isAdmin && <label>Department<select value={departmentFilter} onChange={e => setDepartmentFilter(e.target.value)}><option value="all">All departments</option>{departments.map(d => <option key={d}>{d}</option>)}</select></label>}
-      <label>Week<select value={weekFilter} onChange={e => setWeekFilter(e.target.value)}><option value="all">All weeks</option>{weeks.map(w => <option key={w} value={w}>{fmtDate(w)}</option>)}</select></label>
-      <label>Status<select value={statusFilter} onChange={e => setStatusFilter(e.target.value)}><option value="all">All statuses</option>{['Completed', 'Incomplete', 'Leave', 'Absent'].map(s => <option key={s} value={s}>{s}</option>)}</select></label>
-      <label>From<input type="date" value={logStart} max={logEnd} onChange={e => setLogStart(e.target.value)}/></label><label>To<input type="date" value={logEnd} min={logStart} onChange={e => setLogEnd(e.target.value)}/></label>
-    </div>
-    {error && <p className="analytics-error">{error}</p>}
-    {visibleRows.length ? <div className="analytics-table-wrap"><table className="analytics-table"><thead><tr>
-      {['Name', 'Week', 'Day', 'Date', 'Punch in', 'Punch out', 'Duration', 'Status'].map((name, i) => <th key={name}><button onClick={() => { const key = i === 0 ? 'name' : i === 6 ? 'duration' : i === 7 ? 'status' : 'date'; setSort(v => ({ key, direction: v.key === key && v.direction === 'asc' ? 'desc' : 'asc' })); }}>{name}</button></th>)}
-      {isAdmin && <th>Mark as leave</th>}
-    </tr></thead><tbody>{visibleRows.map(row => <tr key={row.id}><td><strong>{row.name}</strong><small>{row.department}</small></td><td>{fmtDate(mondayOf(row.date))}</td><td>{new Date(row.date + 'T12:00:00+05:30').toLocaleDateString('en-IN', { weekday: 'long' })}</td><td>{fmtDate(row.date)}</td><td>{fmtTime(row.session?.punch_in_at)}</td><td>{fmtTime(row.session?.punch_out_at)}</td><td>{fmtHours(row.duration)}</td><td><span className={'analytics-status ' + row.status.toLowerCase()}>{row.status}</span></td>{isAdmin && <td>{(row.status === 'Absent' || row.status === 'Leave') && <label className="analytics-leave-toggle" title={row.status === 'Leave' ? 'Revoke approved leave' : 'Mark this day as approved leave'}><input type="checkbox" checked={row.status === 'Leave'} disabled={leaveBusy === row.id || row.status === 'Absent' && !scopedPeople.find(p => p.id === row.employee_id)?.is_active} onChange={e => void toggleLeave(row, e.target.checked)}/><span><Check size={12}/></span></label>}</td>}</tr>)}</tbody></table></div> : <div className="analytics-empty">No attendance records match these filters.</div>}
-    <div className="analytics-pagination"><span>Showing {filteredRows.length ? pageIndex * pageSize + 1 : 0}–{Math.min((pageIndex + 1) * pageSize, filteredRows.length)} of {filteredRows.length}</span><label>Rows <select value={pageSize} onChange={e => { setPageSize(Number(e.target.value)); setPageIndex(0); }}><option>10</option><option>20</option><option>50</option><option>100</option></select></label><button disabled={pageIndex === 0} onClick={() => setPageIndex(p => p - 1)}>Previous</button><button disabled={pageIndex + 1 >= pageCount} onClick={() => setPageIndex(p => p + 1)}>Next</button></div>
-  </Panel>;
-
-  if (page === 'attendance-log' || page === 'my-log') return <div className="attendance-analytics">{header(isAdmin ? 'ADMINISTRATION' : 'EMPLOYEE', isAdmin ? 'Attendance Log' : 'My Log', 'Search, filter, review and export attendance records.')}{logTable}</div>;
-
-  if (page === 'weekly-hours') return <div className="attendance-analytics">{header('TEAM REPORTING', 'Weekly Hours', 'Compare employee working hours against the 8-hour daily target.', <WeekNavigation value={weekStart} onChange={setWeekStart}/>)}<div className="analytics-kpis"><StatCard icon={Clock3} label="Team total hours" value={fmtHours(totalHours)} detail="Completed sessions only"/><StatCard icon={Activity} label="Team average" value={fmtHours(completedDays ? totalHours / completedDays : 0)} detail="Per completed employee-day"/><StatCard icon={Users} label="Employees present" value={employeeStats.filter(x => x.days > 0).length} detail="At least one completed day"/></div><div className="analytics-two-col"><Panel title="Average hours per employee" subtitle="Total completed hours ÷ completed days"><BarChart title="Average hours per employee" data={weeklyEmployeeStats.map(p => ({ label: p.full_name.split(' ')[0], value: p.average, tooltip: p.full_name + ': ' + fmtHours(p.average) }))} suffix="h" target={8}/></Panel><Panel title="Total hours per employee" subtitle="Completed punch-in to punch-out durations"><BarChart title="Total hours per employee" data={weeklyEmployeeStats.map(p => ({ label: p.full_name.split(' ')[0], value: p.total, tooltip: p.full_name + ': ' + fmtHours(p.total) }))} suffix="h"/></Panel></div><Panel title="Weekly hours heatmap" subtitle="Employee × weekday · completed session hours"><div className="analytics-heatmap"><div className="analytics-heat-row"><b>Employee</b>{['Mon', 'Tue', 'Wed', 'Thu', 'Fri'].map(d => <b key={d}>{d}</b>)}</div>{activePeople.map(person => <div className="analytics-heat-row" key={person.id}><strong>{person.full_name}</strong>{Array.from({ length: 5 }, (_, i) => { const date = addDays(weekStart, i); const total = completedSessions.filter(r => r.employee_id === person.id && dateKey(r.punch_in_at) === date).reduce((sum, r) => sum + hours(r), 0); return <span key={date} className="analytics-heat-cell" style={{ opacity: total ? .28 + Math.min(total / 8, 1) * .72 : .12 }} title={person.full_name + ' · ' + date + ' · ' + fmtHours(total)}>{total ? total.toFixed(1) : '—'}</span>; })}</div>)}</div></Panel></div>;
-
-  if (page === 'monthly-hours') return <div className="attendance-analytics">{header('TEAM REPORTING', 'Monthly Hours', 'Review completed hours, daily averages and variance from the 8-hour target.', <MonthNavigation value={month} onChange={setMonth}/>)}<div className="analytics-kpis"><StatCard icon={Clock3} label="Total team hours" value={fmtHours(totalHours)}/><StatCard icon={Activity} label="Average per completed day" value={fmtHours(completedDays ? totalHours / completedDays : 0)}/><StatCard icon={Check} label="Completed sessions" value={completedSessions.length}/><StatCard icon={Users} label="Employees" value={activePeople.length}/></div><div className="analytics-two-col"><Panel title="Average hours per employee" subtitle="Completed hours ÷ completed days"><BarChart title="Monthly average hours" data={employeeStats.map(p => ({ label: p.full_name.split(' ')[0], value: p.average, tooltip: p.full_name + ': ' + fmtHours(p.average) }))} suffix="h" target={8}/></Panel><Panel title="Total hours per employee" subtitle="Hours recorded in the selected month"><BarChart title="Monthly total hours" data={employeeStats.map(p => ({ label: p.full_name.split(' ')[0], value: p.total, tooltip: p.full_name + ': ' + fmtHours(p.total) }))} suffix="h"/></Panel></div><div className="analytics-two-col"><Panel title="Employee summary" subtitle="Difference = total hours − (8 × completed days)"><div className="analytics-table-wrap"><table className="analytics-table"><thead><tr><th>Employee</th><th>Days</th><th>Total hours</th><th>Average</th><th>Difference</th></tr></thead><tbody>{employeeStats.map(p => <tr key={p.id}><td>{p.full_name}</td><td>{p.days}</td><td>{fmtHours(p.total)}</td><td>{fmtHours(p.average)}</td><td className={p.difference < 0 ? 'negative' : 'positive'}>{p.difference > 0 ? '+' : ''}{fmtHours(p.difference)}</td></tr>)}</tbody></table></div></Panel><Panel title="Attendance status" subtitle="Completed, incomplete, leave and absent employee-days"><Donut counts={employeeWeekStatus}/></Panel></div></div>;
-
-  if (page === 'employee-dashboard') return <div className="attendance-analytics">{header('EMPLOYEE WORKSPACE', 'My Dashboard', 'Your attendance, working hours and items that need attention.')}{onPunch && <Panel title={openSession ? 'You are currently punched in' : 'Attendance action'} subtitle={fence ? 'Office geofence and registered device verification apply.' : 'Office boundary is not configured yet.'}><div className="analytics-punch-actions"><button className="analytics-primary-button" disabled={busy || !fence || !!openSession} onClick={() => void punchAndRefresh('punch_in')}>Punch in</button><button className="analytics-outline-button" disabled={busy || !fence || !openSession} onClick={() => void punchAndRefresh('punch_out')}>Punch out</button><span>{busy ? 'Verifying secure attendance…' : openSession ? 'Open session · ' + fmtTime(openSession.punch_in_at) : 'No open session'}</span></div></Panel>}<div className="analytics-kpis"><StatCard icon={Clock3} label="This week" value={fmtHours(myWeekHours)} detail={myWeekDays + ' completed days'}/><StatCard icon={Activity} label="Weekly average" value={fmtHours(myWeekDays ? myWeekHours / myWeekDays : 0)} detail="Hours per completed day"/><StatCard icon={CalendarDays} label="Monthly average" value={fmtHours(myMonthDays ? myMonthHours / myMonthDays : 0)} detail="Hours per completed day"/><StatCard icon={ShieldAlert} label="Items to fix" value={incompleteSessions.length + daySummary.counts.Absent} detail="Missing punch-outs and absences"/></div><div className="analytics-two-col"><Panel title="Daily hours" subtitle="Your completed hours this week"><BarChart title="My daily hours" data={dailyHours} suffix="h" target={8}/></Panel><Panel title="Attendance status" subtitle="Your workday status in the selected week"><Donut counts={statusCounts}/></Panel></div><Panel title="Items to fix" subtitle="Incomplete sessions and missed workdays">{attentionRows.filter(r => r.employee_id === profile.id).length ? <div className="analytics-attention-list">{attentionRows.filter(r => r.employee_id === profile.id).map(row => <div key={row.id}><span className={'analytics-status ' + row.status.toLowerCase()}>{row.status}</span><strong>{fmtDate(row.date)}</strong><small>{row.status === 'Incomplete' ? 'Please contact your administrator to correct a missing punch-out.' : 'No punch-in or approved leave recorded.'}</small></div>)}</div> : <div className="analytics-empty">No items need attention.</div>}</Panel>{logTable}</div>;
-
-  if (page === 'my-log') return <div className="attendance-analytics">{header('EMPLOYEE WORKSPACE', 'My Log', 'Your attendance history. Only your records are visible.')}{logTable}</div>;
-
+  const overviewControls = <><WeekNavigation value={weekStart} onChange={setWeekStart}/><label className="analytics-inline-filter">Department<select value={departmentFilter} onChange={e=>setDepartmentFilter(e.target.value)}><option value="all">All departments</option>{departments.map(d=><option key={d}>{d}</option>)}</select></label><button className="analytics-primary-button" onClick={exportLog}><Download size={15}/>Export</button><ToggleCustomize visible={visible} setVisible={setVisible}/></>;
   return <div className="attendance-analytics">
-    {header('MANAGEMENT ANALYTICS', 'Attendance overview', 'Workforce attendance, exceptions and employee trends at a glance.', <ToggleCustomize visible={visible} setVisible={setVisible}/>)}
-    <div className="analytics-range-filter"><label>From<input type="date" value={overviewStart} max={overviewEnd} onChange={e => setOverviewStart(e.target.value)}/></label><label>To<input type="date" value={overviewEnd} min={overviewStart} onChange={e => setOverviewEnd(e.target.value)}/></label><label>Department<select value={departmentFilter} onChange={e => setDepartmentFilter(e.target.value)}><option value="all">All departments</option>{departments.map(d => <option key={d}>{d}</option>)}</select></label><button className="analytics-outline-button" onClick={() => { setOverviewStart(addDays(today, -29)); setOverviewEnd(today); setDepartmentFilter('all'); }}>Reset filters</button></div>
-    {visible.kpis && <div className="analytics-kpis"><StatCard icon={Activity} label="Attendance rate" value={attendanceRate.toFixed(1) + '%'} detail="Present employee-days ÷ scheduled employee-days" tone="good"/><StatCard icon={Check} label="Completed sessions" value={completedSessions.length} detail="Punch-in and punch-out recorded"/><StatCard icon={Clock3} label="Missing punch-outs" value={incompleteSessions.length} detail="Sessions requiring review" tone="warning"/><StatCard icon={Users} label="Absences" value={absentCount} detail="Past weekdays without punch-in or leave" tone="danger"/></div>}
-    <div className="analytics-two-col">
-      {visible.weeklyRate && <Panel title="Weekly attendance rate" subtitle="Completed + incomplete employee-days ÷ scheduled employee-days"><BarChart title="Weekly attendance rate" data={weeklyChart} suffix="%"/></Panel>}
-      {visible.dailyPresence && <Panel title="People present per day" subtitle="Unique employees with at least one punch-in"><BarChart title="People present per day" data={dailyPresence} suffix=" people" compact/></Panel>}
-    </div>
-    <div className="analytics-two-col">
-      {visible.distribution && <Panel title="Attendance distribution" subtitle="Employee-day status across the selected period"><Donut counts={statusCounts}/></Panel>}
-      {visible.performance && <Panel title="Employee performance" subtitle="Completed hours and average hours per completed day"><div className="analytics-table-wrap"><table className="analytics-table"><thead><tr><th>Employee</th><th>Department</th><th>Completed days</th><th>Avg hours</th><th>Total hours</th><th>Account</th></tr></thead><tbody>{employeeStats.filter(p => departmentFilter === 'all' || p.department === departmentFilter).map(p => <tr key={p.id}><td><strong>{p.full_name}</strong></td><td>{p.department || '—'}</td><td>{p.days}</td><td>{fmtHours(p.average)}</td><td>{fmtHours(p.total)}</td><td><span className={'analytics-status ' + (p.is_active ? 'completed' : 'absent')}>{p.is_active ? 'Active' : 'Inactive'}</span></td></tr>)}</tbody></table></div></Panel>}
-    </div>
-    {visible.attention && <Panel title="Needs attention" subtitle="Incomplete sessions and absences that may need follow-up"><div className="analytics-attention-list">{attentionRows.length ? attentionRows.map(row => <div key={row.id}><strong>{row.name}</strong><small>{fmtDate(row.date)}</small><span className={'analytics-status ' + row.status.toLowerCase()}>{row.status}</span><small>{row.status === 'Incomplete' ? 'Missing punch-out' : 'No punch-in or approved leave'}</small></div>) : <div className="analytics-empty">No attendance exceptions in this period.</div>}</div></Panel>}
-    {error && <p className="analytics-error">{error}</p>}
-    <div className="analytics-footer">Reporting timezone: Asia/Kolkata · Workdays: Monday–Friday · Hours use completed sessions only.</div>
+    {header('ADMIN WORKSPACE / OVERVIEW', 'Attendance overview', 'Company-wide attendance, exceptions and trends. '+fullDateFmt.format(new Date(weekStart+'T12:00:00+05:30'))+' – '+fullDateFmt.format(new Date(addDays(weekStart,4)+'T12:00:00+05:30'))+'.', overviewControls)}
+    {error&&<p className="analytics-error">{error}</p>}
+    {visible.kpis&&<div className="analytics-kpis analytics-overview-kpis"><StatCard icon={Activity} label="Attendance rate" value={attendanceRate.toFixed(1)+'%'} detail="Completed + incomplete ÷ scheduled" tone="good"/><StatCard icon={Clock3} label="Average hours per day" value={fmtHours(completedDays?totalHours/completedDays:0)} detail="Target 8 h"/><StatCard icon={Check} label="On-time arrivals" value={onTimeRate.toFixed(0)+'%'} detail="Punch-in by 9:30 am"/><StatCard icon={Users} label="Absences" value={absentCount} detail="Past workdays without leave" tone="danger"/><StatCard icon={ShieldAlert} label="Missing punch-outs" value={incompleteSessions.length} detail="Need review" tone="warning"/></div>}
+    <div className="analytics-two-col overview-primary-grid">{visible.weeklyRate&&<Panel title="Weekly attendance rate" subtitle="Completed and incomplete days as a share of scheduled days"><BarChart title="Weekly attendance rate" data={weeklyChart} suffix="%"/></Panel>}{visible.distribution&&<Panel title="This week by status" subtitle={activePeople.length+' active employees'}><Donut counts={statusCounts}/></Panel>}</div>
+    <div className="analytics-three-col">{visible.performance&&<Panel title="By department" subtitle="Average completed hours per day"><div className="analytics-department-list">{departmentStats.map(item=><div key={item.label}><span>{item.label}</span><strong>{fmtHours(item.value)}</strong><div className="analytics-department-track"><i style={{width:Math.min(100,item.value/8*100)+'%'}}/></div></div>)}</div></Panel>}{visible.dailyPresence&&<Panel title="Daily presence" subtitle="Unique people with a punch-in"><BarChart title="People present per day" data={dailyPresence} suffix=" people" compact/></Panel>}{visible.attention&&<Panel title="Needs attention" subtitle="Missing punch-outs and absences"><div className="analytics-attention-list">{attentionRows.length?attentionRows.slice(0,6).map(row=><div key={row.id}><strong>{row.name}</strong><small>{row.department||'—'} · {fmtDate(row.date)}</small><span className={'analytics-status '+row.status.toLowerCase()}>{row.status}</span></div>):<div className="analytics-empty">No attendance exceptions in this period.</div>}</div></Panel>}</div>
+    {visible.performance&&<Panel title="Employee performance" subtitle="Completed hours and average hours per completed day"><div className="analytics-table-wrap"><table className="analytics-table"><thead><tr><th>Employee</th><th>Department</th><th>Completed days</th><th>Average</th><th>Total hours</th><th>Account</th></tr></thead><tbody>{employeeStats.map(p=><tr key={p.id}><td><strong>{p.full_name}</strong></td><td>{p.department||'—'}</td><td>{p.days}</td><td>{fmtHours(p.average)}</td><td>{fmtHours(p.total)}</td><td><span className={'analytics-status '+(p.is_active?'completed':'absent')}>{p.is_active?'Active':'Inactive'}</span></td></tr>)}</tbody></table></div></Panel>}
+    <div className="analytics-footer">GPS verification is required for every punch · Reporting timezone: Asia/Kolkata · Monday–Friday · Live database data.</div>
   </div>;
 }
