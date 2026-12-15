@@ -6,7 +6,14 @@ import { createAttendanceDatabaseUrl, withAttendanceExecutor } from './dbSecurit
 const cors = { 'Access-Control-Allow-Origin': Deno.env.get('APP_ORIGIN') ?? '', 'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type', 'Access-Control-Allow-Methods': 'POST, OPTIONS', 'Content-Type': 'application/json' };
 const respond = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: cors });
 const url = Deno.env.get('SUPABASE_URL')!;
-const anon = Deno.env.get('SUPABASE_ANON_KEY')!;
+const anon = Deno.env.get('SUPABASE_ANON_KEY') ?? (() => {
+  try {
+    const publishableKeys = JSON.parse(Deno.env.get('SUPABASE_PUBLISHABLE_KEYS') ?? '{}');
+    return typeof publishableKeys.default === 'string' ? publishableKeys.default : '';
+  } catch {
+    return '';
+  }
+})();
 const rpID = Deno.env.get('WEBAUTHN_RP_ID')!;
 const origin = Deno.env.get('APP_ORIGIN')!;
 const dbUrl = Deno.env.get('SUPABASE_DB_URL');
@@ -22,6 +29,25 @@ try {
   });
   pool = new Pool(restrictedUrl, 4, true);
 } catch {
+  let dbUrlDiagnostics: Record<string, unknown> = {};
+  try {
+    const parsedDbUrl = dbUrl ? new URL(dbUrl) : null;
+    dbUrlDiagnostics = {
+      dbUrlPresent: Boolean(dbUrl),
+      dbUrlProtocolValid: Boolean(parsedDbUrl && ['postgres:', 'postgresql:'].includes(parsedDbUrl.protocol)),
+      dbUrlPathValid: parsedDbUrl?.pathname === '/postgres',
+      dbUrlHostPresent: Boolean(parsedDbUrl?.hostname),
+      dbUrlPort: parsedDbUrl?.port || '5432',
+      dbUrlSslMode: parsedDbUrl?.searchParams.get('sslmode') ?? 'unset',
+      dbUrlHasHash: Boolean(parsedDbUrl?.hash),
+      executorUserMatches: dbUser === 'attendance_executor',
+      executorPasswordPresent: Boolean(dbPassword),
+      supabaseUrlPresent: Boolean(url),
+    };
+  } catch {
+    dbUrlDiagnostics = { dbUrlPresent: Boolean(dbUrl), dbUrlParseable: false };
+  }
+  console.error('Attendance database pool initialization rejected.', dbUrlDiagnostics);
   pool = null;
 }
 const rpc = async (name: string, p: Record<string, unknown>) => {
@@ -62,7 +88,40 @@ const rpc = async (name: string, p: Record<string, unknown>) => {
       }
       return { data: result.rows[0]?.result ?? null, error: null };
     });
-  } catch {
+  } catch (e) {
+    const error = e as Record<string, unknown>;
+    const readString = (key: string) => {
+      try {
+        const value = Reflect.get(e as object, key);
+        return typeof value === 'string' ? value : '';
+      } catch { return ''; }
+    };
+    const rawMessage = readString('message') || String(e);
+    const safeMessage = rawMessage
+      .replace(/postgres(?:ql)?:\/\/[^\s"'<>]+/gi, '[database-url-redacted]')
+      .replace(/Bearer\s+[^\s"'<>]+/gi, 'Bearer [redacted]')
+      .replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi, '[email-redacted]')
+      .replace(/\b[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\b/gi, '[id-redacted]')
+      .slice(0, 240);
+    const code = readString('code');
+    const nameValue = readString('name');
+    const lower = safeMessage.toLowerCase();
+    const safeCategory =
+      lower.includes('attendance database identity check failed') ? 'executor_identity_mismatch' :
+      lower.includes('password authentication failed') ? 'database_authentication_failed' :
+      lower.includes('permission denied') ? 'database_permission_denied' :
+      lower.includes('timeout') ? 'database_connection_timeout' :
+      lower.includes('does not exist') || lower.includes('undefined function') ? 'database_object_missing' :
+      lower.includes('connect') || lower.includes('connection') ? 'database_connection_failed' :
+      'database_operation_failed';
+    console.error('Attendance DB operation failed.', {
+      operation: name,
+      category: safeCategory,
+      sqlState: code || 'unavailable',
+      errorType: nameValue || 'Error',
+      safeMessage,
+      errorProperties: Object.getOwnPropertyNames(e as object).slice(0, 12),
+    });
     return { data: null, error: new Error('Database operation failed') };
   }
 };
@@ -72,7 +131,27 @@ const toB64url = (b: Uint8Array) => btoa(String.fromCharCode(...b)).replace(/\+/
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: cors });
   try {
-    if (!rpID || !origin || new URL(origin).origin !== origin || !anon || !pool) return respond({ error: 'Device security is not configured for this application domain.' }, 503);
+    let originIsValid = false;
+    try { originIsValid = Boolean(origin) && new URL(origin).origin === origin; } catch { originIsValid = false; }
+    if (!rpID || !originIsValid || !anon || !pool) {
+      console.error('Device security configuration check failed.', {
+        hasRpId: Boolean(rpID),
+        hasOrigin: Boolean(origin),
+        originIsValid,
+        hasApiKey: Boolean(anon),
+        databasePoolConfigured: Boolean(pool),
+      });
+      return respond({
+        error: 'Device security configuration is incomplete.',
+        diagnostics: {
+          rpIdConfigured: Boolean(rpID),
+          appOriginConfigured: Boolean(origin),
+          appOriginValid: originIsValid,
+          apiKeyConfigured: Boolean(anon),
+          databaseConfigurationAccepted: Boolean(pool),
+        },
+      }, 503);
+    }
     if (req.headers.get('origin') !== origin) return respond({ error: 'Request origin is not allowed.' }, 403);
     const token = req.headers.get('authorization')?.replace(/^Bearer\s+/i, '');
     if (!token) return respond({ error: 'Please sign in again.' }, 401);
@@ -80,7 +159,17 @@ Deno.serve(async (req) => {
     const { data: { user }, error: userError } = await auth.auth.getUser(token);
     if (userError || !user) return respond({ error: 'Please sign in again.' }, 401);
     const { data: profile, error: profileError } = await rpc('device_server_profile', { p_user: user.id });
-    if (profileError || !profile?.is_active) return respond({ error: 'An active employee profile is required.' }, 403);
+    if (profileError || !profile?.is_active) {
+      console.error('Device security profile authorization failed.', {
+        profileLookupReturnedData: Boolean(profile),
+        profileIsActive: profile?.is_active === true,
+        profileRole: typeof profile?.role === 'string' ? profile.role : 'missing',
+        profileLookupFailed: Boolean(profileError),
+        profileLookupErrorCode: typeof profileError?.code === 'string' ? profileError.code : 'none',
+        authenticatedUserHasEmail: Boolean(user.email),
+      });
+      return respond({ error: 'An active employee profile is required.' }, 403);
+    }
     const body = await req.json();
     const { operation } = body;
 
@@ -103,11 +192,22 @@ Deno.serve(async (req) => {
       try { verification = await verifyRegistrationResponse({ response: body.response, expectedChallenge: challengeRow.challenge, expectedOrigin: origin, expectedRPID: rpID, requireUserVerification: true }); }
       catch { console.error('WebAuthn registration verification rejected.'); throw new Error('This smartphone could not complete secure device verification. Please try again or contact the administrator.'); }
       const info = verification.registrationInfo;
-      if (!verification.verified || !info || info.credentialDeviceType !== 'singleDevice' || info.credentialBackedUp) {
-        await rpc('device_server_audit', { p_user: user.id, p_event: 'unsupported_authenticator', p_detail: 'Backup eligible or multi-device authenticator refused' });
-        return respond({ error: 'This authenticator can sync or back up its credential and cannot meet the one-phone security policy. Use a compatible device-bound platform authenticator.' }, 422);
+      if (!verification.verified || !info || !info.credential
+        || !['singleDevice', 'multiDevice'].includes(info.credentialDeviceType)
+        || (info.credentialDeviceType === 'singleDevice' && info.credentialBackedUp)) {
+        await rpc('device_server_audit', { p_user: user.id, p_event: 'unsupported_authenticator', p_detail: 'Unsupported or inconsistent authenticator backup state' });
+        return respond({ error: 'This authenticator could not be verified. Use a supported passkey on your smartphone and try again.' }, 422);
       }
-      const credential = { id: info.credential.id, publicKey: toB64url(info.credential.publicKey), counter: info.credential.counter, transports: body.response.response.transports || [], backupEligible: info.credentialDeviceType === 'multiDevice', backedUp: info.credentialBackedUp };
+      // These flags come from the verified WebAuthn registration result, never from the browser payload.
+      const credential = {
+        id: info.credential.id,
+        publicKey: toB64url(info.credential.publicKey),
+        counter: info.credential.counter,
+        transports: body.response.response.transports || [],
+        deviceType: info.credentialDeviceType,
+        backupEligible: info.credentialDeviceType === 'multiDevice',
+        backedUp: info.credentialBackedUp
+      };
       const { error: storeError } = await rpc('device_server_store_registration', { p_user: user.id, p_challenge_id: body.challengeId, p_credential: credential, p_label: String(body.label || 'Personal smartphone').slice(0,80) });
       if (storeError) throw storeError;
       return respond({ status: 'PENDING_APPROVAL' });
