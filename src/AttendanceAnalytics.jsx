@@ -209,7 +209,7 @@ export default function AttendanceAnalytics({ supabase, profile, employees: init
     }
     if (page === 'attendance-log' || page === 'my-log') return { start: logStart, end: logEnd };
     if (page === 'employee-dashboard') { const monthStart = today.slice(0, 7) + '-01'; const selectedWeekEnd = addDays(weekStart, 4); return { start: weekStart < monthStart ? weekStart : monthStart, end: selectedWeekEnd > today ? selectedWeekEnd : today }; }
-    if (page === 'admin-overview') return { start: weekStart, end: addDays(weekStart, 4) };
+    if (page === 'admin-overview') return { start: addDays(weekStart, -28), end: addDays(weekStart, 4) };
     return { start: overviewStart, end: overviewEnd };
   }, [page, weekStart, month, logStart, logEnd, overviewStart, overviewEnd, today]);
   const refresh = useCallback(async () => {
@@ -247,9 +247,14 @@ export default function AttendanceAnalytics({ supabase, profile, employees: init
 
   const workDates = useMemo(() => workdays(range.start, range.end, today), [range.start, range.end, today]);
   const reportPeople = useMemo(() => page === 'attendance-log' || page === 'my-log' ? scopedPeople : activePeople, [page, scopedPeople, activePeople]);
-  const metricRows = page === 'admin-overview' ? rows.filter(row => activePeople.some(person => person.id === row.employee_id)) : rows;
-  const dayRows = useMemo(() => makeDayRows(reportPeople, metricRows, leave, workDates, today), [reportPeople, metricRows, leave, workDates, today]);
+  const selectedWeekEnd = addDays(weekStart, 4);
+  const selectedWeekDates = workdays(weekStart, selectedWeekEnd, today);
+  const selectedWeekRows = rows.filter(row => dateKey(row.punch_in_at) >= weekStart && dateKey(row.punch_in_at) <= selectedWeekEnd && activePeople.some(person => person.id === row.employee_id));
+  const metricRows = page === 'admin-overview' ? selectedWeekRows : rows;
+  const dayRows = useMemo(() => makeDayRows(reportPeople, page === 'admin-overview' ? rows.filter(row => activePeople.some(person => person.id === row.employee_id)) : metricRows, leave, workDates, today), [reportPeople, metricRows, rows, activePeople, page, leave, workDates, today]);
   const daySummary = useMemo(() => aggregateDays(dayRows), [dayRows]);
+  const selectedWeekSummary = useMemo(() => aggregateDays(dayRows.filter(row => row.date >= weekStart && row.date <= selectedWeekEnd)), [dayRows, weekStart, selectedWeekEnd]);
+  const metricSummary = page === 'admin-overview' ? selectedWeekSummary : daySummary;
   const completedSessions = metricRows.filter(row => row.punch_out_at);
   const incompleteSessions = metricRows.filter(row => !row.punch_out_at);
   const onTimeSessions = metricRows.filter(row => row.punch_in_at);
@@ -257,12 +262,13 @@ export default function AttendanceAnalytics({ supabase, profile, employees: init
   const onTimeRate = onTimeSessions.length ? onTimeKeys.size / new Set(onTimeSessions.map(row => row.employee_id + ':' + dateKey(row.punch_in_at))).size * 100 : 0;
   const totalHours = completedSessions.reduce((sum, row) => sum + hours(row), 0);
   function isApprovedLeaveDay(employeeId, date) { return leave.some(item => item.employee_id === employeeId && item.status === 'approved' && item.start_date <= date && item.end_date >= date); }
-  const completedDays = daySummary.counts.Completed;
-  const incompleteDays = daySummary.counts.Incomplete;
-  const scheduledDays = workDates.reduce((total, date) => total + activePeople.filter(person => person.is_active !== false && (!person.created_at || date >= dateKey(person.created_at)) && !isApprovedLeaveDay(person.id, date)).length, 0);
+  const completedDays = metricSummary.counts.Completed;
+  const incompleteDays = metricSummary.counts.Incomplete;
+  const metricDates = page === 'admin-overview' ? selectedWeekDates : workDates;
+  const scheduledDays = metricDates.reduce((total, date) => total + activePeople.filter(person => person.is_active !== false && (!person.created_at || date >= dateKey(person.created_at)) && !isApprovedLeaveDay(person.id, date)).length, 0);
   const activeIds = new Set(activePeople.filter(person => person.is_active !== false).map(person => person.id));
-  const attendanceRate = scheduledDays ? (daySummary.days.filter(row => activeIds.has(row.employee_id) && (row.status === 'Completed' || row.status === 'Incomplete')).length / scheduledDays) * 100 : 0;
-  const absentCount = daySummary.counts.Absent;
+  const attendanceRate = scheduledDays ? (metricSummary.days.filter(row => activeIds.has(row.employee_id) && (row.status === 'Completed' || row.status === 'Incomplete')).length / scheduledDays) * 100 : 0;
+  const absentCount = metricSummary.counts.Absent;
   const weeklyChart = useMemo(() => {
     const buckets = new Map();
     daySummary.days.forEach(row => {
@@ -279,15 +285,15 @@ export default function AttendanceAnalytics({ supabase, profile, employees: init
     }
     return [...buckets.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([key, item]) => ({ ...item, key, value: item.denominator ? item.numerator / item.denominator * 100 : 0, tooltip: item.numerator + ' of ' + item.denominator + ' scheduled employee-days' }));
   }, [daySummary, activePeople, workDates, leave]);
-  const dailyPresence = useMemo(() => workDates.map(date => ({ label: date.slice(5), value: new Set(metricRows.filter(r => dateKey(r.punch_in_at) === date).map(r => r.employee_id)).size, tooltip: fullDateFmt.format(new Date(date + 'T12:00:00+05:30')) })), [workDates, metricRows]);
+  const dailyPresence = useMemo(() => (page === 'admin-overview' ? selectedWeekDates : workDates).map(date => ({ label: date.slice(5), value: new Set((page === 'admin-overview' ? selectedWeekRows : metricRows).filter(r => dateKey(r.punch_in_at) === date).map(r => r.employee_id)).size, tooltip: fullDateFmt.format(new Date(date + 'T12:00:00+05:30')) })), [page, selectedWeekDates, workDates, selectedWeekRows, metricRows]);
   const employeeStats = useMemo(() => activePeople.map(person => {
     const own = completedSessions.filter(row => row.employee_id === person.id);
     const ownDays = new Set(own.map(row => dateKey(row.punch_in_at))).size;
     const total = own.reduce((sum, row) => sum + hours(row), 0);
     return { ...person, total, days: ownDays, average: ownDays ? total / ownDays : 0, difference: total - 8 * ownDays };
   }).sort((a, b) => b.total - a.total), [activePeople, completedSessions]);
-  const statusCounts = daySummary.counts;
-  const attentionRows = daySummary.days.filter(row => row.status === 'Incomplete' || row.status === 'Absent').sort((a, b) => b.date.localeCompare(a.date)).slice(0, 8);
+  const statusCounts = metricSummary.counts;
+  const attentionRows = metricSummary.days.filter(row => row.status === 'Incomplete' || row.status === 'Absent').sort((a, b) => b.date.localeCompare(a.date)).slice(0, 8);
   const departmentStats = useMemo(() => { const grouped = new Map(); employeeStats.forEach(person => { const key = person.department || 'Unassigned'; const item = grouped.get(key) || { label: key, total: 0, days: 0 }; item.total += person.total; item.days += person.days; grouped.set(key, item); }); return [...grouped.values()].map(item => ({ label: item.label, value: item.days ? item.total / item.days : 0, tooltip: item.label + ': ' + fmtHours(item.days ? item.total / item.days : 0) })).sort((a,b) => a.label.localeCompare(b.label)); }, [employeeStats]);
   const teamHoursByDay = useMemo(() => Array.from({ length: 5 }, (_, i) => { const date = addDays(weekStart, i); const value = completedSessions.filter(row => dateKey(row.punch_in_at) === date).reduce((sum,row) => sum + hours(row),0); return { label: ['Mon','Tue','Wed','Thu','Fri'][i], value, tooltip: fullDateFmt.format(new Date(date + 'T12:00:00+05:30')) + ': ' + fmtHours(value) }; }), [weekStart, completedSessions]);
   const monthlyAttendanceRate = useMemo(() => workDates.map(date => { const scheduled = activePeople.filter(person => person.is_active !== false && (!person.created_at || date >= dateKey(person.created_at)) && !isApprovedLeaveDay(person.id, date)); const present = dayRows.filter(row => row.date === date && (row.status === 'Completed' || row.status === 'Incomplete')).length; return { label: String(Number(date.slice(8))), value: scheduled.length ? present / scheduled.length * 100 : 0, tooltip: fmtDate(date) + ' · ' + present + ' of ' + scheduled.length + ' scheduled' }; }), [workDates, activePeople, dayRows, leave]);
