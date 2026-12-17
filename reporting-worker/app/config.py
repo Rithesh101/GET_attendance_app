@@ -11,7 +11,7 @@ LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1"}
 STAGING_PROJECT_REF = "irsmmxgwzvoxlsmolhjk"
 STAGING_DIRECT_HOST = f"db.{STAGING_PROJECT_REF}.supabase.co"
 STAGING_SESSION_POOLER_HOST = "aws-1-ap-south-1.pooler.supabase.com"
-EMAIL_RE = re.compile(r"^[A-Za-z0-9.!#$%&'*+/=?^`{|}~-]+@[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?\.[A-Za-z]{2,63}$")
+EMAIL_RE = re.compile(r"^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?\.[A-Za-z]{2,63}$")
 
 
 @dataclass(frozen=True)
