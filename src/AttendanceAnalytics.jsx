@@ -359,7 +359,6 @@ export default function AttendanceAnalytics({ supabase, profile, employees: init
         if (rpcError) throw rpcError;
       }
       await refresh();
-      onRefresh?.();
     } catch (e) { setError(e?.message || 'Leave status could not be updated.'); }
     finally { setLeaveBusy(''); }
   }
