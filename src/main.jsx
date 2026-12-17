@@ -173,7 +173,7 @@ function App() {
     setEmployees([]);
     setFence(null);
     setView('home');
-    if (userId) void loadData(userId);
+    if (userId && window.location.pathname !== '/welcome') void loadData(userId);
   }, [session?.user?.id]);
 
   useEffect(() => { setSelectedEmployeeId('all'); }, [session?.user?.id]);
