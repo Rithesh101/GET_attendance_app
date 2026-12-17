@@ -13,6 +13,7 @@ const response = (body: unknown, status = 200) => new Response(JSON.stringify(bo
   status, headers: { ...cors, 'Content-Type': 'application/json' },
 });
 const validEmail = (email: string) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) && email.length <= 254;
+const escapeHtml = (value: string) => value.replace(/[&<>"']/g, (character) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' } as Record<string, string>)[character] || character);
 const appUrl = (path: string) => new URL(path, origin).toString();
 const notificationSubjects: Record<string, string> = {
   employee_invited: 'Employee invitation created',
@@ -146,6 +147,31 @@ async function profileApi(operation: ProfileOperation, actorId: string, values: 
     if (!leaseTransferred) releaseLease?.();
   }
 }
+async function sendInvitationEmail(email: string, fullName: string, actionLink: string) {
+  const host = Deno.env.get('ATTENDANCE_SMTP_HOST');
+  const user = Deno.env.get('ATTENDANCE_SMTP_USER');
+  const password = Deno.env.get('ATTENDANCE_SMTP_PASSWORD');
+  const from = Deno.env.get('ATTENDANCE_SMTP_FROM');
+  const port = Number(Deno.env.get('ATTENDANCE_SMTP_PORT') || '587');
+  if (!host || !user || !password || !from || !actionLink) return false;
+  const transporter = nodemailer.createTransport({
+    host, port, secure: port === 465, requireTLS: port !== 465,
+    auth: { user, pass: password },
+  });
+  try {
+    await transporter.sendMail({
+      from, to: email, subject: 'Your Office Attendance invitation',
+      text: `Hello ${fullName},\n\nYour Office Attendance account is ready for setup. Verify your company email and create your password using this secure link:\n\n${actionLink}\n\nIf you were not expecting this invitation, contact your administrator.`,
+      html: `<div style="font-family:Arial,sans-serif;max-width:560px;margin:auto;color:#172033"><h2>Welcome to Office Attendance</h2><p>Hello ${escapeHtml(fullName)},</p><p>Your account is ready for setup. Verify your company email and create your password to activate your attendance account.</p><p><a href="${escapeHtml(actionLink)}" style="display:inline-block;padding:12px 18px;background:#087f5b;color:#fff;text-decoration:none;border-radius:8px;font-weight:bold">Accept invitation</a></p><p style="font-size:12px;color:#68748a">If the button does not work, copy this link into your browser:<br/>${escapeHtml(actionLink)}</p><p style="font-size:12px;color:#68748a">If you were not expecting this invitation, contact your administrator.</p></div>`,
+    });
+    return true;
+  } catch {
+    return false;
+  } finally {
+    transporter.close();
+  }
+}
+
 async function sendAdminNotification(admin: ReturnType<typeof createClient>, actorId: string, eventType: string, employeeName: string, additionalRecipients: string[] = []) {
   const host = Deno.env.get('ATTENDANCE_SMTP_HOST');
   const user = Deno.env.get('ATTENDANCE_SMTP_USER');
@@ -335,8 +361,29 @@ Deno.serve(async (req) => {
         if (getUserError || !authUserResult.user || authUserResult.user.email_confirmed_at) {
           return response({ error: 'This invitation cannot be resent. Refresh the employee directory and reconcile the account.' }, 409);
         }
-        const { error } = await admin.auth.resend({ type: 'signup', email, options: { emailRedirectTo: appUrl('/welcome') } });
-        if (error) return response({ error: 'Invitation resend failed. Please wait before retrying.' }, 502);
+        // Invited users must receive an invite link, not a signup resend link.
+        // Supabase's resend endpoint only supports signup/email-change flows.
+        const linkOptions = {
+          redirectTo: appUrl('/welcome'),
+          data: { invitation_id: invite.id, full_name: fullName },
+        };
+        // Some Auth deployments reject a second invite link for an existing
+        // unconfirmed Auth user. Try invite first, then a magic link for that
+        // same existing account; both are delivered through the configured SMTP.
+        let { data: generated, error: linkError } = await admin.auth.admin.generateLink({
+          type: 'invite', email, options: linkOptions,
+        });
+        if (linkError || !generated?.properties?.action_link) {
+          const fallback = await admin.auth.admin.generateLink({
+            type: 'magiclink', email, options: linkOptions,
+          });
+          generated = fallback.data;
+          linkError = fallback.error;
+        }
+        const actionLink = generated?.properties?.action_link;
+        if (linkError || !actionLink) return response({ error: 'A fresh invitation link could not be generated. Please retry or reconcile this invitation.' }, 502);
+        const delivered = await sendInvitationEmail(email, fullName, actionLink);
+        if (!delivered) return response({ error: 'The invitation link was generated but email delivery failed. Check the attendance SMTP configuration.' }, 503);
       } else if (!authUserId) {
         const { data: users, error: usersError } = await admin.auth.admin.listUsers({ page: 1, perPage: 1000 });
         if (usersError) return response({ error: 'Invitation reconciliation is temporarily unavailable.' }, 503);
@@ -381,6 +428,37 @@ Deno.serve(async (req) => {
       await admin.from('employee_admin_audit').insert({ actor_profile_id:user.id,target_profile_id:authUserId,invitation_id:invite.id,
         event_type:notified?'notification_sent':'notification_not_configured_or_failed',event_data:{notification_type:'employee_invited'} });
       return response({ success: true, notified, message: action === 'resend' ? 'Invitation resent.' : 'Invitation sent.' });
+    }
+
+    if (action === 'delete') {
+      const targetId = typeof input.employee_id === 'string' ? input.employee_id : '';
+      const reason = typeof input.reason === 'string' ? input.reason.trim() : '';
+      if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(targetId)
+        || targetId === user.id || !reason || reason.length > 500) {
+        return response({ error: 'Choose a different employee account and provide a reason.' }, 400);
+      }
+      const [{ data: target, error: targetError }, { count: sessionCount, error: sessionError }, { count: leaveCount, error: leaveError }] = await Promise.all([
+        profileApi('target', user.id, { targetId }),
+        admin.from('attendance_sessions').select('id', { count: 'exact', head: true }).eq('employee_id', targetId),
+        admin.from('attendance_leave_overrides').select('id', { count: 'exact', head: true }).eq('employee_id', targetId),
+      ]);
+      if (targetError || !target) return response({ error: 'Employee account was not found.' }, 404);
+      if (sessionError || leaveError) return response({ error: 'Attendance history could not be checked. The account was not deleted.' }, 503);
+      if ((sessionCount || 0) > 0 || (leaveCount || 0) > 0) {
+        return response({ error: 'This employee has attendance or leave history. Permanently deleting the account is blocked to preserve those records. Deactivate the account instead.' }, 409);
+      }
+      const { data: designatedId, error: designatedError } = await userClient.rpc('get_designated_admin_profile_id');
+      if (designatedError) return response({ error: 'Administrator protection could not be verified. The account was not deleted.' }, 503);
+      if (targetId === designatedId || target.role === 'admin') {
+        return response({ error: 'Administrator accounts cannot be deleted here. Transfer administrator responsibility and change the account role first.' }, 409);
+      }
+      await admin.from('employee_admin_audit').insert({
+        actor_profile_id: user.id, target_profile_id: targetId, event_type: 'employee_deleted',
+        reason, event_data: { email: target.email, full_name: target.full_name },
+      });
+      const { error: deleteError } = await admin.auth.admin.deleteUser(targetId);
+      if (deleteError) return response({ error: 'The employee Auth account could not be deleted. No account removal was completed.' }, 409);
+      return response({ success: true, message: 'Employee account deleted. Attendance history was not present and no historical records were removed.' });
     }
 
     if (action === 'update-profile') {
