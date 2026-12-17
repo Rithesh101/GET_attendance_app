@@ -420,6 +420,37 @@ Deno.serve(async (req) => {
       return response({ success: true, notified, message: action === 'resend' ? 'Invitation resent.' : 'Invitation sent.' });
     }
 
+    if (action === 'delete') {
+      const targetId = typeof input.employee_id === 'string' ? input.employee_id : '';
+      const reason = typeof input.reason === 'string' ? input.reason.trim() : '';
+      if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(targetId)
+        || targetId === user.id || !reason || reason.length > 500) {
+        return response({ error: 'Choose a different employee account and provide a reason.' }, 400);
+      }
+      const [{ data: target, error: targetError }, { count: sessionCount, error: sessionError }, { count: leaveCount, error: leaveError }] = await Promise.all([
+        profileApi('target', user.id, { targetId }),
+        admin.from('attendance_sessions').select('id', { count: 'exact', head: true }).eq('employee_id', targetId),
+        admin.from('attendance_leave_overrides').select('id', { count: 'exact', head: true }).eq('employee_id', targetId),
+      ]);
+      if (targetError || !target) return response({ error: 'Employee account was not found.' }, 404);
+      if (sessionError || leaveError) return response({ error: 'Attendance history could not be checked. The account was not deleted.' }, 503);
+      if ((sessionCount || 0) > 0 || (leaveCount || 0) > 0) {
+        return response({ error: 'This employee has attendance or leave history. Permanently deleting the account is blocked to preserve those records. Deactivate the account instead.' }, 409);
+      }
+      const { data: designatedId, error: designatedError } = await userClient.rpc('get_designated_admin_profile_id');
+      if (designatedError) return response({ error: 'Administrator protection could not be verified. The account was not deleted.' }, 503);
+      if (targetId === designatedId || target.role === 'admin') {
+        return response({ error: 'Administrator accounts cannot be deleted here. Transfer administrator responsibility and change the account role first.' }, 409);
+      }
+      await admin.from('employee_admin_audit').insert({
+        actor_profile_id: user.id, target_profile_id: targetId, event_type: 'employee_deleted',
+        reason, event_data: { email: target.email, full_name: target.full_name },
+      });
+      const { error: deleteError } = await admin.auth.admin.deleteUser(targetId);
+      if (deleteError) return response({ error: 'The employee Auth account could not be deleted. No account removal was completed.' }, 409);
+      return response({ success: true, message: 'Employee account deleted. Attendance history was not present and no historical records were removed.' });
+    }
+
     if (action === 'update-profile') {
       const targetId = typeof input.employee_id === 'string' ? input.employee_id : '';
       const fullName = typeof input.full_name === 'string' ? input.full_name.trim() : '';
