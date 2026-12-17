@@ -146,6 +146,31 @@ async function profileApi(operation: ProfileOperation, actorId: string, values: 
     if (!leaseTransferred) releaseLease?.();
   }
 }
+async function sendInvitationEmail(email: string, fullName: string, actionLink: string) {
+  const host = Deno.env.get('ATTENDANCE_SMTP_HOST');
+  const user = Deno.env.get('ATTENDANCE_SMTP_USER');
+  const password = Deno.env.get('ATTENDANCE_SMTP_PASSWORD');
+  const from = Deno.env.get('ATTENDANCE_SMTP_FROM');
+  const port = Number(Deno.env.get('ATTENDANCE_SMTP_PORT') || '587');
+  if (!host || !user || !password || !from || !actionLink) return false;
+  const transporter = nodemailer.createTransport({
+    host, port, secure: port === 465, requireTLS: port !== 465,
+    auth: { user, pass: password },
+  });
+  try {
+    await transporter.sendMail({
+      from, to: email, subject: 'Your Office Attendance invitation',
+      text: `Hello ${fullName},\\n\\nYour Office Attendance account is ready for setup. Verify your company email and create your password using this secure link:\\n\\n${actionLink}\\n\\nIf you were not expecting this invitation, contact your administrator.`,
+      html: `<div style="font-family:Arial,sans-serif;max-width:560px;margin:auto;color:#172033"><h2>Welcome to Office Attendance</h2><p>Hello ${fullName.replace(/[&<>"]/g, (ch) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[ch]!))},</p><p>Your account is ready for setup. Verify your company email and create your password to activate your attendance account.</p><p><a href="${actionLink}" style="display:inline-block;padding:12px 18px;background:#087f5b;color:#fff;text-decoration:none;border-radius:8px;font-weight:bold">Accept invitation</a></p><p style="font-size:12px;color:#68748a">If the button does not work, copy this link into your browser:<br/>${actionLink}</p><p style="font-size:12px;color:#68748a">If you were not expecting this invitation, contact your administrator.</p></div>`,
+    });
+    return true;
+  } catch {
+    return false;
+  } finally {
+    transporter.close();
+  }
+}
+
 async function sendAdminNotification(admin: ReturnType<typeof createClient>, actorId: string, eventType: string, employeeName: string, additionalRecipients: string[] = []) {
   const host = Deno.env.get('ATTENDANCE_SMTP_HOST');
   const user = Deno.env.get('ATTENDANCE_SMTP_USER');
@@ -335,8 +360,20 @@ Deno.serve(async (req) => {
         if (getUserError || !authUserResult.user || authUserResult.user.email_confirmed_at) {
           return response({ error: 'This invitation cannot be resent. Refresh the employee directory and reconcile the account.' }, 409);
         }
-        const { error } = await admin.auth.resend({ type: 'signup', email, options: { emailRedirectTo: appUrl('/welcome') } });
-        if (error) return response({ error: 'Invitation resend failed. Please wait before retrying.' }, 502);
+        // Invited users must receive an invite link, not a signup resend link.
+        // Supabase's resend endpoint only supports signup/email-change flows.
+        const { data: generated, error: linkError } = await admin.auth.admin.generateLink({
+          type: 'invite',
+          email,
+          options: {
+            redirectTo: appUrl('/welcome'),
+            data: { invitation_id: invite.id, full_name: fullName },
+          },
+        });
+        const actionLink = generated?.properties?.action_link;
+        if (linkError || !actionLink) return response({ error: 'A fresh invitation link could not be generated. Please retry or reconcile this invitation.' }, 502);
+        const delivered = await sendInvitationEmail(email, fullName, actionLink);
+        if (!delivered) return response({ error: 'The invitation link was generated but email delivery failed. Check the attendance SMTP configuration.' }, 503);
       } else if (!authUserId) {
         const { data: users, error: usersError } = await admin.auth.admin.listUsers({ page: 1, perPage: 1000 });
         if (usersError) return response({ error: 'Invitation reconciliation is temporarily unavailable.' }, 503);
