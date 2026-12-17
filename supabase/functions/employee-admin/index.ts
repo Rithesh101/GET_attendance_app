@@ -363,14 +363,23 @@ Deno.serve(async (req) => {
         }
         // Invited users must receive an invite link, not a signup resend link.
         // Supabase's resend endpoint only supports signup/email-change flows.
-        const { data: generated, error: linkError } = await admin.auth.admin.generateLink({
-          type: 'invite',
-          email,
-          options: {
-            redirectTo: appUrl('/welcome'),
-            data: { invitation_id: invite.id, full_name: fullName },
-          },
+        const linkOptions = {
+          redirectTo: appUrl('/welcome'),
+          data: { invitation_id: invite.id, full_name: fullName },
+        };
+        // Some Auth deployments reject a second invite link for an existing
+        // unconfirmed Auth user. Try invite first, then a magic link for that
+        // same existing account; both are delivered through the configured SMTP.
+        let { data: generated, error: linkError } = await admin.auth.admin.generateLink({
+          type: 'invite', email, options: linkOptions,
         });
+        if (linkError || !generated?.properties?.action_link) {
+          const fallback = await admin.auth.admin.generateLink({
+            type: 'magiclink', email, options: linkOptions,
+          });
+          generated = fallback.data;
+          linkError = fallback.error;
+        }
         const actionLink = generated?.properties?.action_link;
         if (linkError || !actionLink) return response({ error: 'A fresh invitation link could not be generated. Please retry or reconcile this invitation.' }, 502);
         const delivered = await sendInvitationEmail(email, fullName, actionLink);
