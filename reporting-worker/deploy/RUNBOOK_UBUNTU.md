@@ -30,8 +30,9 @@ sudo groupadd --system office-report
 sudo useradd --system --gid office-report --home-dir /nonexistent --shell /usr/sbin/nologin office-report
 sudo install -d -o root -g office-report -m 0750 /opt/office-attendance-reporting
 sudo install -d -o root -g office-report -m 0750 /opt/office-attendance-reporting/app
-sudo install -d -o root -g root -m 0750 /etc/office-attendance-reporting
+sudo install -d -o root -g office-report -m 0750 /etc/office-attendance-reporting
 sudo install -d -o root -g root -m 0700 /etc/office-attendance-reporting/credentials
+sudo install -d -o root -g office-report -m 0750 /etc/office-attendance-reporting/ca
 ```
 
 The application and virtual environment are root-owned and read-only to the service. systemd creates `/run/office-attendance-reporting` at each run for the process lock. Logs go to journald; no attendance data or reports are written to disk.
@@ -69,6 +70,21 @@ sudo chmod 0600 /etc/office-attendance-reporting/credentials/database-url
 ```
 
 The file contains one PostgreSQL URL line, e.g. the structural form `postgresql://report_worker:<URL-ENCODED-PASSWORD>@<approved-host>:5432/<database>`. Replace placeholders in the editor; never paste a real URL into a terminal command, ticket, or Git file. systemd copies it into a private per-service credential directory for the process.
+
+For the Session Pooler, install the CA certificate downloaded from the staging project's **Database → SSL Configuration** page. The service account needs read/traverse access to this public certificate, but not to the credentials directory:
+
+```bash
+sudo chown root:office-report /etc/office-attendance-reporting/ca
+sudo chmod 0750 /etc/office-attendance-reporting/ca
+sudo chown root:office-report /etc/office-attendance-reporting/ca/supabase-prod-ca.crt
+sudo chmod 0640 /etc/office-attendance-reporting/ca/supabase-prod-ca.crt
+sudo chown root:office-report /etc/office-attendance-reporting
+sudo chmod 0750 /etc/office-attendance-reporting
+sudo chown root:root /etc/office-attendance-reporting/credentials
+sudo chmod 0700 /etc/office-attendance-reporting/credentials
+```
+
+The worker configuration sets `REPORT_DATABASE_SSLROOTCERT` to this certificate path. The worker enforces `sslmode=verify-full` and the exact approved staging hostname; the certificate file is never treated as a secret.
 
 ## 5. Configure Gmail Workspace credentials
 
