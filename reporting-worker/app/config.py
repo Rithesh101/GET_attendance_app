@@ -9,7 +9,9 @@ from .exceptions import ConfigurationError
 
 LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1"}
 STAGING_PROJECT_REF = "irsmmxgwzvoxlsmolhjk"
-EMAIL_RE = re.compile(r"^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?\.[A-Za-z]{2,63}$")
+STAGING_DIRECT_HOST = f"db.{STAGING_PROJECT_REF}.supabase.co"
+STAGING_SESSION_POOLER_HOST = "aws-1-ap-south-1.pooler.supabase.com"
+EMAIL_RE = re.compile(r"^[A-Za-z0-9.!#$%&'*+/=?^`{|}~-]+@[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?\.[A-Za-z]{2,63}$")
 
 
 @dataclass(frozen=True)
@@ -45,18 +47,40 @@ class Settings:
             raise ConfigurationError("REPORT_DATABASE_URL must be a PostgreSQL URL")
         if parsed.query or parsed.fragment:
             raise ConfigurationError("REPORT_DATABASE_URL must not contain query parameters or fragments")
-        if unquote(parsed.username or "") != "report_worker":
-            raise ConfigurationError("REPORT_DATABASE_URL must use the report_worker identity")
 
+        username = unquote(parsed.username or "")
         is_local = hostname.casefold() in LOCAL_HOSTS
         expected_ref = env.get("REPORT_EXPECTED_PROJECT_REF", "").strip()
-        if not is_local:
+        database_sslrootcert = env.get("REPORT_DATABASE_SSLROOTCERT", "").strip() or None
+
+        if is_local:
+            if username != "report_worker":
+                raise ConfigurationError("Local REPORT_DATABASE_URL must use the report_worker identity")
+        else:
             if expected_ref != STAGING_PROJECT_REF:
                 raise ConfigurationError("REPORT_EXPECTED_PROJECT_REF must identify the approved staging project")
-            if hostname.casefold() != f"db.{expected_ref}.supabase.co":
-                raise ConfigurationError("REPORT_DATABASE_URL host does not match the approved staging project")
-            if port not in (None, 5432):
-                raise ConfigurationError("REPORT_DATABASE_URL must use the direct PostgreSQL port")
+
+            host = hostname.casefold()
+            if host == STAGING_DIRECT_HOST:
+                if username != "report_worker":
+                    raise ConfigurationError("Direct staging connections must use the report_worker identity")
+                if port not in (None, 5432):
+                    raise ConfigurationError("Direct staging connections must use PostgreSQL port 5432")
+            elif host == STAGING_SESSION_POOLER_HOST:
+                expected_pooler_user = f"report_worker.{expected_ref}"
+                if username != expected_pooler_user:
+                    raise ConfigurationError("Staging Session Pooler connections must use the project-qualified report_worker identity")
+                if port != 5432:
+                    raise ConfigurationError("Staging Session Pooler connections must use port 5432")
+                if parsed.path != "/postgres":
+                    raise ConfigurationError("Staging Session Pooler connections must target the postgres database")
+                if not database_sslrootcert:
+                    raise ConfigurationError("Staging Session Pooler connections require REPORT_DATABASE_SSLROOTCERT")
+                if not Path(database_sslrootcert).is_absolute():
+                    raise ConfigurationError("REPORT_DATABASE_SSLROOTCERT must be an absolute path")
+            else:
+                raise ConfigurationError("REPORT_DATABASE_URL host is not an approved staging database endpoint")
+
         requested_sslmode = env.get("REPORT_DATABASE_SSLMODE", "disable" if is_local else "verify-full").strip().lower()
         if is_local:
             if requested_sslmode not in {"disable", "verify-full"}:
@@ -102,7 +126,7 @@ class Settings:
             database_url=database_url,
             expected_project_ref=expected_ref or None,
             database_sslmode=requested_sslmode,
-            database_sslrootcert=env.get("REPORT_DATABASE_SSLROOTCERT") or None,
+            database_sslrootcert=database_sslrootcert,
             smtp_host=smtp_host,
             smtp_port=smtp_port,
             smtp_username=smtp_username or None,
