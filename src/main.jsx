@@ -597,7 +597,28 @@ function App() {
 
   async function adminFunction(action, values = {}) {
     const { data, error } = await supabase.functions.invoke('employee-admin', { body: { action, ...values } });
-    if (error || data?.error) throw new Error(data?.error || 'Administrator request failed.');
+    if (error) {
+      // FunctionsHttpError keeps the Edge Function Response in error.context.
+      // Read its JSON body so administrators see the actual safe server message
+      // (for example, an attendance-history safeguard or a DB configuration error)
+      // instead of the unhelpful generic "Administrator request failed".
+      let serverMessage = '';
+      try {
+        const context = error.context;
+        if (context && typeof context.clone === 'function') {
+          const payload = await context.clone().json();
+          if (typeof payload?.error === 'string') serverMessage = payload.error;
+        }
+      } catch {
+        // Fall back to the status-aware message below when no JSON body exists.
+      }
+      const status = Number(error.context?.status);
+      const fallback = status
+        ? `Administrator request failed (HTTP ${status}). Check the Supabase employee-admin function logs.`
+        : 'Administrator request failed. Check your connection and sign in again.';
+      throw new Error(serverMessage || data?.error || fallback);
+    }
+    if (data?.error) throw new Error(data.error);
     return data;
   }
 
