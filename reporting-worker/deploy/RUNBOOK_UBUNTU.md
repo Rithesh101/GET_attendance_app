@@ -30,8 +30,9 @@ sudo groupadd --system office-report
 sudo useradd --system --gid office-report --home-dir /nonexistent --shell /usr/sbin/nologin office-report
 sudo install -d -o root -g office-report -m 0750 /opt/office-attendance-reporting
 sudo install -d -o root -g office-report -m 0750 /opt/office-attendance-reporting/app
-sudo install -d -o root -g root -m 0750 /etc/office-attendance-reporting
+sudo install -d -o root -g office-report -m 0750 /etc/office-attendance-reporting
 sudo install -d -o root -g root -m 0700 /etc/office-attendance-reporting/credentials
+sudo install -d -o root -g office-report -m 0750 /etc/office-attendance-reporting/ca
 ```
 
 The application and virtual environment are root-owned and read-only to the service. systemd creates `/run/office-attendance-reporting` at each run for the process lock. Logs go to journald; no attendance data or reports are written to disk.
@@ -57,7 +58,7 @@ For a controlled/offline environment, prebuild and review a wheelhouse and insta
 
 ## 4. Configure database access
 
-Before scheduling, confirm every reporting migration in the release manifest, through `20261208011100_enqueue_period_touched_row_count.sql`, has been applied through the normal Supabase migration process. Run the production preflight SQL from the release package and review every failed check. Confirm the `report_worker` role has only the intended private function grants and has a dedicated credential. This staging release accepts only the direct database host `db.irsmmxgwzvoxlsmolhjk.supabase.co` on port 5432, username `report_worker`, and `REPORT_EXPECTED_PROJECT_REF=irsmmxgwzvoxlsmolhjk`; any other remote host/ref fails before connecting. Keep `sslmode=verify-full` enforced by the worker. If the database CA is not in Ubuntu's trust store, install an approved CA certificate and add `REPORT_DATABASE_SSLROOTCERT=/etc/ssl/certs/approved-db-ca.pem` to `worker.conf`.
+Before scheduling, confirm every reporting migration in the release manifest, through `20261208011100_enqueue_period_touched_row_count.sql`, has been applied through the normal Supabase migration process. Run the production preflight SQL from the release package and review every failed check. Confirm the `report_worker` role has only the intended private function grants and has a dedicated credential. This staging release accepts only the approved staging direct host `db.irsmmxgwzvoxlsmolhjk.supabase.co` (port 5432, username `report_worker`) or the verified Asia-South-1 Session Pooler host `aws-1-ap-south-1.pooler.supabase.com` (port 5432, database `postgres`, username `report_worker.irsmmxgwzvoxlsmolhjk`). Both require `REPORT_EXPECTED_PROJECT_REF=irsmmxgwzvoxlsmolhjk`; any other remote host/ref fails before connecting. For the Session Pooler, set `REPORT_DATABASE_SSLROOTCERT=/etc/office-attendance-reporting/ca/supabase-prod-ca.crt` to the Supabase CA certificate downloaded from the staging project's Database SSL Configuration page. Keep `sslmode=verify-full` enforced by the worker; do not replace it with `require` or disable certificate verification. The configured CA file must be readable by the service account.
 
 Create the root-only credential file, then populate it with `sudoedit` (do not put its value in a shell command):
 
@@ -69,6 +70,21 @@ sudo chmod 0600 /etc/office-attendance-reporting/credentials/database-url
 ```
 
 The file contains one PostgreSQL URL line, e.g. the structural form `postgresql://report_worker:<URL-ENCODED-PASSWORD>@<approved-host>:5432/<database>`. Replace placeholders in the editor; never paste a real URL into a terminal command, ticket, or Git file. systemd copies it into a private per-service credential directory for the process.
+
+For the Session Pooler, install the CA certificate downloaded from the staging project's **Database → SSL Configuration** page. The service account needs read/traverse access to this public certificate, but not to the credentials directory:
+
+```bash
+sudo chown root:office-report /etc/office-attendance-reporting/ca
+sudo chmod 0750 /etc/office-attendance-reporting/ca
+sudo chown root:office-report /etc/office-attendance-reporting/ca/supabase-prod-ca.crt
+sudo chmod 0640 /etc/office-attendance-reporting/ca/supabase-prod-ca.crt
+sudo chown root:office-report /etc/office-attendance-reporting
+sudo chmod 0750 /etc/office-attendance-reporting
+sudo chown root:root /etc/office-attendance-reporting/credentials
+sudo chmod 0700 /etc/office-attendance-reporting/credentials
+```
+
+The worker configuration sets `REPORT_DATABASE_SSLROOTCERT` to this certificate path. The worker enforces `sslmode=verify-full` and the exact approved staging hostname; the certificate file is never treated as a secret.
 
 ## 5. Configure Gmail Workspace credentials
 

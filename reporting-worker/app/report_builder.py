@@ -156,7 +156,7 @@ def build_report(delivery, recipient, rows):
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
 <tr><td style="font-family:Arial,sans-serif;font-size:11px;line-height:16px;font-weight:700;letter-spacing:1.3px;color:#77d6b6;">OFFICE ATTENDANCE</td></tr>
 <tr><td style="padding-top:7px;font-family:Arial,sans-serif;font-size:22px;line-height:29px;font-weight:700;color:#ffffff;">{escape(report_type.title())} report</td></tr>
-<tr><td style="padding-top:5px;font-family:Arial,sans-serif;font-size:12px;line-height:18px;color:#c2ccda;">{escape(period)}</td></tr>
+<tr><td style="padding-top:5px;font-family:Arial,sans-serif;font-size:12px;line-height:18px;color:#c2ccda;">Reporting period: {escape(period)}</td></tr>
 </table>
 </td></tr>
 {employee_intro}
