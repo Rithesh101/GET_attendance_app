@@ -76,8 +76,11 @@ class Settings:
                     raise ConfigurationError("Staging Session Pooler connections must target the postgres database")
                 if not database_sslrootcert:
                     raise ConfigurationError("Staging Session Pooler connections require REPORT_DATABASE_SSLROOTCERT")
-                if not Path(database_sslrootcert).is_absolute():
+                ca_path = Path(database_sslrootcert)
+                if not ca_path.is_absolute():
                     raise ConfigurationError("REPORT_DATABASE_SSLROOTCERT must be an absolute path")
+                if not ca_path.is_file():
+                    raise ConfigurationError("REPORT_DATABASE_SSLROOTCERT must point to an installed CA certificate file")
             else:
                 raise ConfigurationError("REPORT_DATABASE_URL host is not an approved staging database endpoint")
 
