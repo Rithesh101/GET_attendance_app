@@ -13,6 +13,7 @@ const response = (body: unknown, status = 200) => new Response(JSON.stringify(bo
   status, headers: { ...cors, 'Content-Type': 'application/json' },
 });
 const validEmail = (email: string) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) && email.length <= 254;
+const escapeHtml = (value: string) => value.replace(/[&<>"']/g, (character) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' } as Record<string, string>)[character] || character);
 const appUrl = (path: string) => new URL(path, origin).toString();
 const notificationSubjects: Record<string, string> = {
   employee_invited: 'Employee invitation created',
@@ -160,8 +161,8 @@ async function sendInvitationEmail(email: string, fullName: string, actionLink: 
   try {
     await transporter.sendMail({
       from, to: email, subject: 'Your Office Attendance invitation',
-      text: `Hello ${fullName},\\n\\nYour Office Attendance account is ready for setup. Verify your company email and create your password using this secure link:\\n\\n${actionLink}\\n\\nIf you were not expecting this invitation, contact your administrator.`,
-      html: `<div style="font-family:Arial,sans-serif;max-width:560px;margin:auto;color:#172033"><h2>Welcome to Office Attendance</h2><p>Hello ${fullName.replace(/[&<>"]/g, (ch) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[ch]!))},</p><p>Your account is ready for setup. Verify your company email and create your password to activate your attendance account.</p><p><a href="${actionLink}" style="display:inline-block;padding:12px 18px;background:#087f5b;color:#fff;text-decoration:none;border-radius:8px;font-weight:bold">Accept invitation</a></p><p style="font-size:12px;color:#68748a">If the button does not work, copy this link into your browser:<br/>${actionLink}</p><p style="font-size:12px;color:#68748a">If you were not expecting this invitation, contact your administrator.</p></div>`,
+      text: `Hello ${fullName},\n\nYour Office Attendance account is ready for setup. Verify your company email and create your password using this secure link:\n\n${actionLink}\n\nIf you were not expecting this invitation, contact your administrator.`,
+      html: `<div style="font-family:Arial,sans-serif;max-width:560px;margin:auto;color:#172033"><h2>Welcome to Office Attendance</h2><p>Hello ${escapeHtml(fullName)},</p><p>Your account is ready for setup. Verify your company email and create your password to activate your attendance account.</p><p><a href="${escapeHtml(actionLink)}" style="display:inline-block;padding:12px 18px;background:#087f5b;color:#fff;text-decoration:none;border-radius:8px;font-weight:bold">Accept invitation</a></p><p style="font-size:12px;color:#68748a">If the button does not work, copy this link into your browser:<br/>${escapeHtml(actionLink)}</p><p style="font-size:12px;color:#68748a">If you were not expecting this invitation, contact your administrator.</p></div>`,
     });
     return true;
   } catch {
