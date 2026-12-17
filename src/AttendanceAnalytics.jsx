@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Activity, CalendarDays, Check, ChevronLeft, ChevronRight, Clock3, Download, RefreshCw, Search, Settings2, ShieldAlert, Users } from 'lucide-react';
 import Chart from 'chart.js/auto';
 import { fetchAttendanceRange, REPORTING_TIME_ZONE } from './attendanceReports';
@@ -342,7 +342,6 @@ export default function AttendanceAnalytics({ supabase, profile, employees: init
         if (rpcError) throw rpcError;
       }
       await refresh();
-      onRefresh?.();
     } catch (e) { setError(e?.message || 'Leave status could not be updated.'); }
     finally { setLeaveBusy(''); }
   }
