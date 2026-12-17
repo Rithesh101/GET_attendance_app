@@ -94,6 +94,16 @@ class DatabaseEndpointConfigTests(unittest.TestCase):
         settings = Settings.from_env(environ=env)
         self.assertEqual(settings.database_sslmode, "verify-full")
 
+    def test_accepts_underscore_in_workspace_email_address(self):
+        env = self.pooler_env(
+            REPORT_SMTP_USERNAME="report_team@example.com",
+            REPORT_SMTP_FROM="report_team@example.com",
+        )
+        Settings.from_env(send=True, environ={
+            **env,
+            "REPORT_SMTP_PASSWORD": "test-password",
+        })
+
 
 if __name__ == "__main__":
     unittest.main()
