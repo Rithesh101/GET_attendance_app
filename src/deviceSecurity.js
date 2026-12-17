@@ -78,7 +78,7 @@ export async function verifyPunch(supabase, action, position) {
   try { credential = await navigator.credentials.get({ publicKey: options }); }
   catch (error) {
     if (error?.name === 'NotSupportedError') throw new Error('This browser cannot verify the registered device. Use a supported smartphone browser over HTTPS.');
-    if (error?.name === 'NotAllowedError') throw new Error('Device verification was cancelled. No attendance was recorded.');
+    if (error?.name === 'NotAllowedError') throw new Error('No approved attendance passkey was found on this device, or device verification was cancelled. Use your registered smartphone, or request a device replacement from My profile on this device. Attendance was not recorded.');
     throw error;
   }
   if (!credential) throw new Error('Device verification was cancelled. No attendance was recorded.');
