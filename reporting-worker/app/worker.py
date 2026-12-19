@@ -77,6 +77,58 @@ class ReportingWorker:
              eligible_delivery=bool(preview), duration_seconds=round(time.monotonic() - started, 3), error_category="none")
         return 0
 
+    def preview_delivery(self, delivery_id):
+        """Build one report in memory without committing a claim or contacting SMTP."""
+        started = time.monotonic()
+        preview = self.database.preview_delivery_by_id(delivery_id, self.settings.lease_seconds)
+        if preview is None:
+            _log(self.logger, logging.WARNING, "target_delivery_not_claimable",
+                 job_name=self.job_name, run_id=self.run_id, delivery_id=delivery_id,
+                 error_category="not_claimable")
+            return 3
+        claim = preview["claim"]
+        validation = preview["recipient"]
+        if not validation or not validation.get("is_allowed"):
+            _log(self.logger, logging.WARNING, "target_delivery_recipient_denied",
+                 job_name=self.job_name, run_id=self.run_id, delivery_id=delivery_id,
+                 error_category="recipient_denied")
+            return 3
+        report = build_report(claim, validation, preview["rows"])
+        _log(self.logger, logging.INFO, "target_delivery_preview_complete",
+             job_name=self.job_name, run_id=self.run_id, delivery_id=delivery_id,
+             report_type=str(claim["report_type"]), delivery_scope=str(claim["delivery_scope"]),
+             row_count=report.row_count, duration_seconds=round(time.monotonic() - started, 3),
+             smtp_contacted=False, claim_committed=False, error_category="none")
+        return 0
+
+    def send_delivery(self, delivery_id):
+        """Send exactly one specified delivery; no reconciliation, recovery, or queue loop."""
+        if self.smtp_client is None:
+            raise ConfigurationError("SMTP is unavailable; targeted send requires complete SMTP configuration")
+        started = time.monotonic()
+        claim = self.database.claim_delivery_by_id(delivery_id, self.settings.lease_seconds)
+        if claim is None:
+            _log(self.logger, logging.WARNING, "target_delivery_not_claimable",
+                 job_name=self.job_name, run_id=self.run_id, delivery_id=delivery_id,
+                 error_category="not_claimable")
+            return 3
+        processor = DeliveryProcessor(self.database, self.smtp_client, self.logger)
+        try:
+            processor.send_claim(claim)
+        except Exception:
+            _log(self.logger, logging.ERROR, "target_delivery_failed",
+                 job_name=self.job_name, run_id=self.run_id, delivery_id=delivery_id,
+                 duration_seconds=round(time.monotonic() - started, 3), **processor.counts,
+                 error_category="delivery")
+            return 1
+        counts = processor.counts
+        accepted = counts["successful_deliveries"] == 1
+        _log(self.logger, logging.INFO if accepted else logging.WARNING,
+             "target_delivery_finished", job_name=self.job_name, run_id=self.run_id,
+             delivery_id=delivery_id, duration_seconds=round(time.monotonic() - started, 3),
+             **counts, error_category="none" if accepted else "not_sent")
+        return 0 if accepted else 1
+
     def send(self):
         if self.smtp_client is None:
             raise ConfigurationError("SMTP is unavailable; --send requires complete SMTP configuration")
@@ -118,15 +170,26 @@ def parse_args(argv=None):
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--dry-run", action="store_true", help="Preview one eligible report without sending")
     mode.add_argument("--send", action="store_true", help="Send eligible reports through Gmail Workspace SMTP")
+    mode.add_argument("--preview-delivery-id", metavar="UUID", help="Preview exactly one delivery without sending or committing its claim")
+    mode.add_argument("--send-delivery-id", metavar="UUID", help="Send exactly one specified delivery; never drains the queue")
     parser.add_argument("--job-name", default=os.environ.get("REPORT_JOB_NAME", "manual"), help="Operational job label")
-    return parser.parse_args(argv)
+    args = parser.parse_args(argv)
+    if args.preview_delivery_id or args.send_delivery_id:
+        target = args.preview_delivery_id or args.send_delivery_id
+        try:
+            uuid.UUID(target)
+        except (ValueError, AttributeError):
+            parser.error("delivery ID must be a valid UUID")
+    return args
 
 
 def main(argv=None):
     args = parse_args(argv)
+    targeted_send = args.send_delivery_id is not None
+    send_mode = args.send or targeted_send
     run_id = str(uuid.uuid4())
     try:
-        settings = Settings.from_env(send=args.send)
+        settings = Settings.from_env(send=send_mode)
     except ConfigurationError:
         configure_logging()
         _log(logging.getLogger("reporting_worker"), logging.ERROR, "configuration_rejected", job_name=args.job_name, run_id=run_id, error_category="configuration")
@@ -145,9 +208,17 @@ def main(argv=None):
         lock_path = os.environ.get("REPORT_LOCK_FILE", os.path.join(tempfile.gettempdir(), f"office-attendance-reporting-{local_uid}.lock"))
         with single_instance(lock_path):
             database = Database.connect(settings)
-            worker = ReportingWorker(settings, database, smtp_client=GmailSMTPClient(settings) if args.send else None,
-                                     logger=logger, job_name=args.job_name, run_id=run_id, stop_event=stop_event)
-            result = worker.send() if args.send else worker.dry_run()
+            smtp = GmailSMTPClient(settings) if send_mode else None
+            worker = ReportingWorker(settings, database, smtp_client=smtp, logger=logger,
+                                     job_name=args.job_name, run_id=run_id, stop_event=stop_event)
+            if args.send:
+                result = worker.send()
+            elif args.send_delivery_id:
+                result = worker.send_delivery(args.send_delivery_id)
+            elif args.preview_delivery_id:
+                result = worker.preview_delivery(args.preview_delivery_id)
+            else:
+                result = worker.dry_run()
         return result
     except ConfigurationError:
         _log(logger, logging.ERROR, "configuration_rejected", job_name=args.job_name, run_id=run_id, error_category="configuration")
