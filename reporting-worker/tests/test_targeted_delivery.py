@@ -94,7 +94,8 @@ class TargetedDeliveryTests(unittest.TestCase):
 
     def test_unclaimable_target_does_not_contact_smtp(self):
         target = "00000000-0000-4000-8000-000000000001"
-        database = TargetedDatabase(claim=None)
+        database = TargetedDatabase()
+        database.claim = None
         smtp = TargetedSMTP()
         worker = ReportingWorker(settings(), database, smtp_client=smtp, logger=self.logger)
         self.assertEqual(worker.send_delivery(target), 3)
