@@ -37,13 +37,12 @@ class Database:
             if actual_role != cls.LOGIN_ROLE:
                 connection.close()
                 raise RuntimeError("Unexpected database login role")
-        except Exception as exc:
+        except Exception:
             if connection is not None:
                 try:
                     connection.close()
                 except Exception:
                     pass
-            # Driver errors may include connection details; keep them out of logs.
             raise ConnectionError("Could not connect using the restricted report_worker database identity") from None
         return cls(connection)
 
@@ -68,6 +67,13 @@ class Database:
         return self._one(
             "select * from reporting_private.claim_next_delivery(%s)",
             (lease_seconds,),
+        )
+
+    def claim_delivery_by_id(self, delivery_id, lease_seconds):
+        """Claim exactly one pre-existing delivery; never scans or drains the queue."""
+        return self._one(
+            "select * from reporting_private.claim_delivery_by_id(%s, %s)",
+            (delivery_id, lease_seconds),
         )
 
     def validate_claimed_recipient(self, delivery_id, claim_token):
@@ -119,9 +125,20 @@ class Database:
 
     def preview_next_delivery(self, lease_seconds):
         """Exercise claim/validate/fetch under a short transaction, then roll it back."""
+        return self._preview_claim(
+            lambda: self.claim_next_delivery(lease_seconds)
+        )
+
+    def preview_delivery_by_id(self, delivery_id, lease_seconds):
+        """Preview only the requested delivery; the claim is rolled back."""
+        return self._preview_claim(
+            lambda: self.claim_delivery_by_id(delivery_id, lease_seconds)
+        )
+
+    def _preview_claim(self, claim_fn):
         self.connection.execute("begin")
         try:
-            claim = self.claim_next_delivery(lease_seconds)
+            claim = claim_fn()
             if claim is None:
                 result = None
             else:
