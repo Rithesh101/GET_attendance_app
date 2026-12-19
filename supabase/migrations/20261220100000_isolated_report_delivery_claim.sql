@@ -52,15 +52,21 @@ begin
    where p.id = v_delivery.recipient_profile_id;
 
   if v_delivery.delivery_scope = 'employee_self' then
-    v_allowed := v_role = 'employee' and (
-      v_active is true
-      or reporting_private.has_current_inactive_approval(v_delivery.recipient_profile_id, v_email)
+    v_allowed := coalesce(
+      v_role = 'employee' and (
+        v_active is true
+        or reporting_private.has_current_inactive_approval(v_delivery.recipient_profile_id, v_email)
+      ),
+      false
     );
   elsif v_delivery.delivery_scope = 'admin_team' then
-    v_allowed := reporting_private.is_designated_admin(v_delivery.recipient_profile_id);
+    v_allowed := coalesce(
+      reporting_private.is_designated_admin(v_delivery.recipient_profile_id),
+      false
+    );
   end if;
 
-  if not v_allowed then
+  if not coalesce(v_allowed, false) then
     update reporting_private.report_deliveries
        set delivery_status = 'suppressed',
            suppression_reason = case
