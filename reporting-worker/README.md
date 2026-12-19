@@ -82,3 +82,37 @@ python -m unittest discover -s tests -v
 Deployment units, a non-secret configuration example, and the exact Ubuntu 24.04 installation and operations runbook are in [`deploy/`](deploy/RUNBOOK_UBUNTU.md). The weekly, monthly, and daily recovery timers all invoke the same one-shot service. Each send run recovers expired leases, reconciles recent periods, then drains multiple eligible claims. Database period uniqueness and idempotency protect repeated/persistent timer invocations.
 
 The worker supports systemd credential files through `REPORT_DATABASE_URL_FILE` and `REPORT_SMTP_PASSWORD_FILE`. It emits JSON operational logs, takes a kernel-released process lock, handles SIGTERM between deliveries, closes the database connection, and releases the SMTP guard after each attempted send. See the runbook for limits and operator commands.
+
+
+## Isolated single-delivery operations
+
+For a controlled staging test, use a specific delivery UUID copied from the staging
+reporting ledger. These modes are deliberately separate from the queue-draining
+`--send` mode:
+
+Preview exactly one delivery without committing its claim or contacting SMTP:
+
+```bash
+python -m app.worker --preview-delivery-id <delivery-uuid>
+```
+
+Send exactly one delivery UUID:
+
+```bash
+python -m app.worker --send-delivery-id <delivery-uuid>
+```
+
+The targeted send calls only `reporting_private.claim_delivery_by_id`; it does not
+recover expired claims, reconcile periods, call `claim_next_delivery`, or loop over
+the queue. PostgreSQL locks and checks only the requested pending/retryable delivery,
+applies the same active-employee/inactive-email-approval/designated-admin eligibility
+rules, and returns no claim if it is unavailable or ineligible. The existing
+recipient-validation and SMTP-guard functions run again before message submission.
+The SMTP recipient and Message-ID continue to come from the database, never from CLI
+arguments.
+
+Use the preview first, inspect the delivery period/scope and row count in its
+structured operational log, and then explicitly run the matching targeted send.
+Exit code 3 means the requested delivery could not be claimed or passed eligibility;
+exit code 1 means the send did not complete successfully; exit code 0 means SMTP
+accepted that single message. SMTP acceptance is not a guarantee of inbox delivery.
