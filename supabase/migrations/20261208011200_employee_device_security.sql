@@ -45,7 +45,8 @@ alter table device_private.security_audit enable row level security;
 
 -- Remove the old client-callable bypass. The verified Edge Function uses a
 -- single, narrowly scoped service-role RPC below; authenticated cannot call it.
-revoke execute on function public.record_attendance(public.attendance_action,double precision,double precision,double precision,timestamptz) from public, anon, authenticated;
+-- Preserve the legacy attendance RPC during controlled enrollment.
+-- Final revocation is isolated in the scheduled enforcement migration.
 
 create function public.device_security_status()
 returns jsonb language plpgsql stable security definer set search_path=public,device_private,pg_temp as $$
