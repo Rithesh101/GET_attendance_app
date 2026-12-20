@@ -685,7 +685,7 @@ function App() {
     setBusy(true); setMessage({ type: 'info', text: 'Getting a fresh high-accuracy location…' });
     try {
       const position = await getFreshPosition({ targetAccuracy: Number(fence?.max_accuracy_m ?? 15), timeoutMs: 30000 });
-      setMessage({ type: 'info', text: 'Verify your registered smartphone to continue…' });
+      setMessage({ type: 'info', text: 'Checking attendance authorization…' });
       const data = await verifyPunch(supabase, action, { lat: position.lat, lng: position.lng, accuracy: position.accuracy, capturedAt: position.capturedAt });
       const recordedAt = new Date(data?.recorded_at);
       if (data?.success !== true || data.action !== action || !data.record_id || !Number.isFinite(recordedAt.getTime())) {
