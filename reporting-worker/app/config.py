@@ -11,6 +11,8 @@ LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1"}
 STAGING_PROJECT_REF = "irsmmxgwzvoxlsmolhjk"
 STAGING_DIRECT_HOST = f"db.{STAGING_PROJECT_REF}.supabase.co"
 STAGING_SESSION_POOLER_HOST = "aws-1-ap-south-1.pooler.supabase.com"
+PRODUCTION_PROJECT_REF = "hvncsmosxmyrnrwrouao"
+PRODUCTION_SESSION_POOLER_HOST = "aws-1-ap-southeast-2.pooler.supabase.com"
 EMAIL_RE = re.compile(r"^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?\.[A-Za-z]{2,63}$")
 
 
@@ -19,6 +21,7 @@ class Settings:
     database_url: str = field(repr=False)
     database_sslmode: str
     expected_project_ref: str | None = None
+    environment: str | None = None
     database_sslrootcert: str | None = field(default=None, repr=False)
     smtp_host: str = "smtp.gmail.com"
     smtp_port: int = 587
@@ -51,38 +54,48 @@ class Settings:
         username = unquote(parsed.username or "")
         is_local = hostname.casefold() in LOCAL_HOSTS
         expected_ref = env.get("REPORT_EXPECTED_PROJECT_REF", "").strip()
+        selected_environment = env.get("REPORT_ENVIRONMENT", "").strip().lower()
         database_sslrootcert = env.get("REPORT_DATABASE_SSLROOTCERT", "").strip() or None
 
         if is_local:
             if username != "report_worker":
                 raise ConfigurationError("Local REPORT_DATABASE_URL must use the report_worker identity")
         else:
-            if expected_ref != STAGING_PROJECT_REF:
-                raise ConfigurationError("REPORT_EXPECTED_PROJECT_REF must identify the approved staging project")
-
+            targets = {
+                "staging": (STAGING_PROJECT_REF, STAGING_SESSION_POOLER_HOST),
+                "production": (PRODUCTION_PROJECT_REF, PRODUCTION_SESSION_POOLER_HOST),
+            }
+            if selected_environment not in targets:
+                raise ConfigurationError("Hosted database connections require REPORT_ENVIRONMENT=staging or production")
+            approved_ref, approved_host = targets[selected_environment]
+            if expected_ref != approved_ref:
+                raise ConfigurationError("REPORT_EXPECTED_PROJECT_REF does not match REPORT_ENVIRONMENT")
             host = hostname.casefold()
-            if host == STAGING_DIRECT_HOST:
-                if username != "report_worker":
-                    raise ConfigurationError("Direct staging connections must use the report_worker identity")
-                if port not in (None, 5432):
-                    raise ConfigurationError("Direct staging connections must use PostgreSQL port 5432")
-            elif host == STAGING_SESSION_POOLER_HOST:
-                expected_pooler_user = f"report_worker.{expected_ref}"
-                if username != expected_pooler_user:
-                    raise ConfigurationError("Staging Session Pooler connections must use the project-qualified report_worker identity")
+            if selected_environment == "staging" and host == STAGING_DIRECT_HOST:
+                if username != "report_worker" or port not in (None, 5432) or parsed.path != "/postgres":
+                    raise ConfigurationError("Direct staging connections require report_worker on port 5432 and database postgres")
+                if database_sslrootcert:
+                    ca_path = Path(database_sslrootcert)
+                    if not ca_path.is_absolute() or not ca_path.is_file():
+                        raise ConfigurationError("REPORT_DATABASE_SSLROOTCERT must point to an installed CA certificate file")
+                approved_host = host
+            if host != approved_host:
+                raise ConfigurationError("REPORT_DATABASE_URL host does not match REPORT_ENVIRONMENT")
+            direct_staging = selected_environment == "staging" and host == STAGING_DIRECT_HOST
+            if username != ("report_worker" if direct_staging else f"report_worker.{approved_ref}"):
+                raise ConfigurationError("Hosted connections must use the environment's approved report_worker identity")
+            if not direct_staging:
                 if port != 5432:
-                    raise ConfigurationError("Staging Session Pooler connections must use port 5432")
+                    raise ConfigurationError("Hosted Session Pooler connections must use port 5432")
                 if parsed.path != "/postgres":
-                    raise ConfigurationError("Staging Session Pooler connections must target the postgres database")
+                    raise ConfigurationError("Hosted Session Pooler connections must target the postgres database")
                 if not database_sslrootcert:
-                    raise ConfigurationError("Staging Session Pooler connections require REPORT_DATABASE_SSLROOTCERT")
+                    raise ConfigurationError("Hosted Session Pooler connections require REPORT_DATABASE_SSLROOTCERT")
                 ca_path = Path(database_sslrootcert)
                 if not ca_path.is_absolute():
                     raise ConfigurationError("REPORT_DATABASE_SSLROOTCERT must be an absolute path")
                 if not ca_path.is_file():
                     raise ConfigurationError("REPORT_DATABASE_SSLROOTCERT must point to an installed CA certificate file")
-            else:
-                raise ConfigurationError("REPORT_DATABASE_URL host is not an approved staging database endpoint")
 
         requested_sslmode = env.get("REPORT_DATABASE_SSLMODE", "disable" if is_local else "verify-full").strip().lower()
         if is_local:
@@ -128,6 +141,7 @@ class Settings:
         return cls(
             database_url=database_url,
             expected_project_ref=expected_ref or None,
+            environment=selected_environment or ("local" if is_local else None),
             database_sslmode=requested_sslmode,
             database_sslrootcert=database_sslrootcert,
             smtp_host=smtp_host,

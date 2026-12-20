@@ -20,11 +20,13 @@ class DatabaseEndpointConfigTests(unittest.TestCase):
             "REPORT_DATABASE_SSLMODE": "verify-full",
             "REPORT_DATABASE_SSLROOTCERT": str(self.ca_file),
             "REPORT_EXPECTED_PROJECT_REF": PROJECT_REF,
+            "REPORT_ENVIRONMENT": "staging",
         }
 
     def pooler_env(self, **overrides):
         env = {
             **self.base_env,
+            "REPORT_ENVIRONMENT": "staging",
             "REPORT_DATABASE_URL": (
                 f"postgresql://report_worker.{PROJECT_REF}:test%40password"
                 f"@{POOLER_HOST}:5432/postgres"

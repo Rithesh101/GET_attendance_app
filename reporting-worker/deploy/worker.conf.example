@@ -1,7 +1,8 @@
 # Copy to /etc/office-attendance-reporting/worker.conf (root:office-report 0640).
 # Secret values are supplied using systemd credentials, never this file.
 REPORT_DATABASE_SSLMODE=verify-full
-REPORT_DATABASE_SSLROOTCERT=/etc/office-attendance-reporting/ca/supabase-prod-ca.crt
+REPORT_ENVIRONMENT=staging
+REPORT_DATABASE_SSLROOTCERT=/etc/office-attendance-reporting/ca/supabase-staging-ca.crt
 REPORT_EXPECTED_PROJECT_REF=irsmmxgwzvoxlsmolhjk
 REPORT_SMTP_HOST=smtp.gmail.com
 REPORT_SMTP_PORT=587
