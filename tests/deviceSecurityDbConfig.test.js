@@ -33,11 +33,12 @@ test('missing connection settings fail closed without echoing their values', () 
   assert.throws(() => createAttendanceDatabaseUrl({ ...validRemote, databaseUrl: 'not a URL' }), /configuration is invalid/);
 });
 
-test('remote connection refuses a weaker explicit TLS mode', () => {
-  assert.throws(() => createAttendanceDatabaseUrl({
+test('remote connection upgrades a weaker supplied TLS preference to verify-full', () => {
+  const url = new URL(createAttendanceDatabaseUrl({
     ...validRemote,
     databaseUrl: `${validRemote.databaseUrl}?sslmode=require`,
   }));
+  assert.equal(url.searchParams.get('sslmode'), 'verify-full');
 });
 
 test('remote database hostname must match the configured Supabase project', () => {
