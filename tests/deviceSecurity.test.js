@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { getEmployeeDeviceView, registerDevice, verifyPunch } from '../src/deviceSecurity.js';
+import { getEmployeeDeviceView, registerDevice, verifyPunch, verifyPunchForMode } from '../src/deviceSecurity.js';
 
 const b64 = (bytes) => Buffer.from(bytes).toString('base64url');
 const buffer = (...values) => Uint8Array.from(values).buffer;
@@ -67,4 +67,85 @@ test('device registration fails closed in an insecure or unsupported browser con
   let called = false;
   await assert.rejects(registerDevice({ functions: { invoke: async () => { called = true; } } }, 'Phone'), /HTTPS/);
   assert.equal(called, false);
+});
+
+
+function routingClient({ devices = [], statusError = null, rpcData = { success: true, action: 'punch_in', record_id: 'legacy-1', recorded_at: '2026-12-21T10:00:00Z' } } = {}) {
+  const calls = [];
+  return {
+    calls,
+    rpc: async (name, args) => {
+      calls.push({ type: 'rpc', name, args });
+      if (name === 'device_security_status') return { data: devices, error: statusError };
+      if (name === 'record_attendance') return { data: rpcData, error: null };
+      throw new Error('Unexpected RPC: ' + name);
+    },
+    functions: { invoke: async (_name, { body }) => {
+      calls.push({ type: 'edge', body });
+      return calls.length === 1
+        ? { data: { challengeId: 'attendance-1', options: { challenge: b64([7]), userVerification: 'required', allowCredentials: [{ id: b64([2]), type: 'public-key' }] } }, error: null }
+        : { data: { success: true, action: 'punch_in', record_id: 'device-1', recorded_at: '2026-12-21T10:00:00Z' }, error: null };
+    } },
+  };
+}
+
+const testPosition = { lat: 1, lng: 2, accuracy: 4, capturedAt: '2026-12-21T10:00:00Z' };
+
+test('legacy mode continues to use the geofence-validated legacy RPC', async () => {
+  const client = routingClient();
+  const result = await verifyPunchForMode(client, 'punch_in', testPosition, 'legacy');
+  assert.equal(result.record_id, 'legacy-1');
+  assert.equal(client.calls.length, 1);
+  assert.equal(client.calls[0].name, 'record_attendance');
+});
+
+test('enrollment mode permits legacy punch when no device has been registered', async () => {
+  const client = routingClient({ devices: [] });
+  const result = await verifyPunchForMode(client, 'punch_in', testPosition, 'enrollment');
+  assert.equal(result.record_id, 'legacy-1');
+  assert.deepEqual(client.calls.map((call) => call.name), ['device_security_status', 'record_attendance']);
+});
+
+test('enrollment mode permits legacy punch while first device enrollment is pending', async () => {
+  const client = routingClient({ devices: [{ status: 'PENDING_APPROVAL' }] });
+  const result = await verifyPunchForMode(client, 'punch_in', testPosition, 'enrollment');
+  assert.equal(result.record_id, 'legacy-1');
+  assert.equal(client.calls.at(-1).name, 'record_attendance');
+});
+
+test('enrollment mode uses WebAuthn when an approved device exists', async () => {
+  mockBrowser(credential());
+  const client = routingClient({ devices: [{ status: 'ACTIVE' }] });
+  const result = await verifyPunchForMode(client, 'punch_in', testPosition, 'enrollment');
+  assert.equal(result.record_id, 'device-1');
+  assert.equal(client.calls.some((call) => call.name === 'record_attendance'), false);
+  assert.equal(client.calls.some((call) => call.type === 'edge'), true);
+});
+
+test('enrollment mode blocks rejected or revoked devices instead of silently falling back', async () => {
+  for (const status of ['REJECTED', 'REVOKED']) {
+    const client = routingClient({ devices: [{ status }] });
+    await assert.rejects(verifyPunchForMode(client, 'punch_in', testPosition, 'enrollment'), /rejected or revoked/i);
+    assert.equal(client.calls.some((call) => call.name === 'record_attendance'), false);
+  }
+});
+
+test('enrollment mode fails closed when device status cannot be checked', async () => {
+  const client = routingClient({ statusError: new Error('database unavailable') });
+  await assert.rejects(verifyPunchForMode(client, 'punch_in', testPosition, 'enrollment'), /status could not be verified/i);
+  assert.equal(client.calls.some((call) => call.name === 'record_attendance'), false);
+});
+
+test('enforced mode never calls the legacy RPC', async () => {
+  mockBrowser(credential());
+  const client = routingClient({ devices: [] });
+  const result = await verifyPunchForMode(client, 'punch_in', testPosition, 'enforced');
+  assert.equal(result.record_id, 'device-1');
+  assert.equal(client.calls.some((call) => call.name === 'record_attendance'), false);
+});
+
+test('unknown rollout mode fails closed', async () => {
+  const client = routingClient();
+  await assert.rejects(verifyPunchForMode(client, 'punch_in', testPosition, 'unexpected'), /mode is invalid/i);
+  assert.equal(client.calls.length, 0);
 });
