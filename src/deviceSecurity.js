@@ -69,7 +69,44 @@ export async function registerDevice(supabase, label) {
   if (!credential) throw new Error('Device registration was cancelled.');
   return edge(supabase, { operation: 'registration-verify', challengeId, response: serializeRegistration(credential), label });
 }
+const DEVICE_SECURITY_MODE = import.meta.env.VITE_DEVICE_SECURITY_MODE || 'legacy';
+const VALID_DEVICE_SECURITY_MODES = new Set(['legacy', 'enrollment', 'enforced']);
+
+export function getDeviceSecurityMode() {
+  if (!VALID_DEVICE_SECURITY_MODES.has(DEVICE_SECURITY_MODE)) {
+    throw new Error('Device-security rollout mode is invalid. Contact the administrator.');
+  }
+  return DEVICE_SECURITY_MODE;
+}
+
+async function recordLegacyPunch(supabase, action, position) {
+  const { data, error } = await supabase.rpc('record_attendance', {
+    p_action: action,
+    p_lat: position.lat,
+    p_lng: position.lng,
+    p_accuracy_m: position.accuracy,
+    p_captured_at: position.capturedAt,
+  });
+  if (error) throw new Error(error.message || 'Legacy attendance could not be recorded.');
+  return data;
+}
+
+async function shouldUseEnrollmentFallback(supabase) {
+  const { data, error } = await supabase.rpc('device_security_status');
+  if (error || !Array.isArray(data)) {
+    throw new Error('Device enrollment status could not be verified. Attendance was not recorded; refresh or contact the administrator.');
+  }
+  if (data.some((device) => device.status === 'ACTIVE')) return false;
+  if (data.length === 0 || data.some((device) => device.status === 'PENDING_APPROVAL')) return true;
+  throw new Error('Your device is rejected or revoked. Contact the administrator to resolve device access before punching attendance.');
+}
+
 export async function verifyPunch(supabase, action, position) {
+  const mode = getDeviceSecurityMode();
+  if (mode === 'legacy') return recordLegacyPunch(supabase, action, position);
+  if (mode === 'enrollment' && await shouldUseEnrollmentFallback(supabase)) {
+    return recordLegacyPunch(supabase, action, position);
+  }
   assertAvailable();
   const { challengeId, options } = await edge(supabase, { operation: 'attendance-options', action });
   options.challenge = bytesFromUrl(options.challenge);
