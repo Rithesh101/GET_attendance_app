@@ -93,8 +93,16 @@ async function shouldUseEnrollmentFallback(supabase) {
   if (error || !Array.isArray(data)) {
     throw new Error('Device enrollment status could not be verified. Attendance was not recorded; refresh or contact the administrator.');
   }
-  if (data.some((device) => device.status === 'ACTIVE')) return false;
-  if (data.length === 0 || data.some((device) => device.status === 'PENDING_APPROVAL')) return true;
+  let ownDevices = data;
+  if (data.some((device) => Object.prototype.hasOwnProperty.call(device, 'employee_id'))) {
+    const { data: authData, error: authError } = await supabase.auth.getUser();
+    if (authError || !authData?.user?.id) {
+      throw new Error('Your account could not be verified. Attendance was not recorded; sign in again.');
+    }
+    ownDevices = data.filter((device) => device.employee_id === authData.user.id);
+  }
+  if (ownDevices.some((device) => device.status === 'ACTIVE')) return false;
+  if (ownDevices.length === 0 || ownDevices.some((device) => device.status === 'PENDING_APPROVAL')) return true;
   throw new Error('Your device is rejected or revoked. Contact the administrator to resolve device access before punching attendance.');
 }
 
