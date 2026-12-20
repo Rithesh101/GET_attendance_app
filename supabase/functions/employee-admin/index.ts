@@ -26,7 +26,7 @@ const notificationSubjects: Record<string, string> = {
   employee_reactivated: 'Employee account reactivated',
   role_changed: 'Administrator role changed',
 };
-type ProfileOperation = 'actor' | 'directory' | 'target' | 'email_lookup' | 'reconcile_invitation' | 'accept_invitation' | 'update_admin_profile' | 'admin_recipients';
+type ProfileOperation = 'actor' | 'directory' | 'target' | 'email_lookup' | 'reconcile_invitation' | 'accept_invitation' | 'update_admin_profile' | 'admin_recipients' | 'delete_eligibility';
 const dbUrl = Deno.env.get('SUPABASE_DB_URL');
 const dbUser = Deno.env.get('EMPLOYEE_ADMIN_DB_USER');
 const dbPassword = Deno.env.get('EMPLOYEE_ADMIN_DB_PASSWORD');
@@ -135,10 +135,12 @@ async function profileApi(operation: ProfileOperation, actorId: string, values: 
     } finally {
       if (timeout !== undefined) clearTimeout(timeout);
     }
-    const result = await connection.queryObject`select public.employee_admin_profile_api(
-      ${operation}::text,${actorId}::uuid,${(values.targetId ?? null) as string | null}::uuid,
-      ${(values.email ?? null) as string | null}::text,${(values.fullName ?? null) as string | null}::text,
-      ${(values.department ?? null) as string | null}::text,${(values.invitationId ?? null) as string | null}::uuid) as result`;
+    const result = operation === 'delete_eligibility'
+      ? await connection.queryObject`select public.employee_admin_delete_eligibility(${actorId}::uuid,${(values.targetId ?? null) as string | null}::uuid) as result`
+      : await connection.queryObject`select public.employee_admin_profile_api(
+          ${operation}::text,${actorId}::uuid,${(values.targetId ?? null) as string | null}::uuid,
+          ${(values.email ?? null) as string | null}::text,${(values.fullName ?? null) as string | null}::text,
+          ${(values.department ?? null) as string | null}::text,${(values.invitationId ?? null) as string | null}::uuid) as result`;
     return { data: result.rows[0]?.result ?? null, error: null };
   } catch {
     return { data: null, error: new Error('Profile operation failed') };
@@ -437,14 +439,15 @@ Deno.serve(async (req) => {
         || targetId === user.id || !reason || reason.length > 500) {
         return response({ error: 'Choose a different employee account and provide a reason.' }, 400);
       }
-      const [{ data: target, error: targetError }, { count: sessionCount, error: sessionError }, { count: leaveCount, error: leaveError }] = await Promise.all([
+      const [{ data: target, error: targetError }, { data: eligibility, error: eligibilityError }] = await Promise.all([
         profileApi('target', user.id, { targetId }),
-        admin.from('attendance_sessions').select('id', { count: 'exact', head: true }).eq('employee_id', targetId),
-        admin.from('attendance_leave_overrides').select('id', { count: 'exact', head: true }).eq('employee_id', targetId),
+        profileApi('delete_eligibility', user.id, { targetId }),
       ]);
       if (targetError || !target) return response({ error: 'Employee account was not found.' }, 404);
-      if (sessionError || leaveError) return response({ error: 'Attendance history could not be checked. The account was not deleted.' }, 503);
-      if ((sessionCount || 0) > 0 || (leaveCount || 0) > 0) {
+      if (eligibilityError || !eligibility || eligibility.profile_exists !== true) {
+        return response({ error: 'Attendance history could not be checked. The account was not deleted.' }, 503);
+      }
+      if (eligibility.can_delete_without_history !== true) {
         return response({ error: 'This employee has attendance or leave history. Permanently deleting the account is blocked to preserve those records. Deactivate the account instead.' }, 409);
       }
       const { data: designatedId, error: designatedError } = await userClient.rpc('get_designated_admin_profile_id');
