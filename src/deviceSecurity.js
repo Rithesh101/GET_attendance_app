@@ -73,9 +73,6 @@ const DEVICE_SECURITY_MODE = import.meta.env?.VITE_DEVICE_SECURITY_MODE || 'lega
 const VALID_DEVICE_SECURITY_MODES = new Set(['legacy', 'enrollment', 'enforced']);
 
 export function getDeviceSecurityMode() {
-  if (!VALID_DEVICE_SECURITY_MODES.has(DEVICE_SECURITY_MODE)) {
-    throw new Error('Device-security rollout mode is invalid. Contact the administrator.');
-  }
   return DEVICE_SECURITY_MODE;
 }
 
