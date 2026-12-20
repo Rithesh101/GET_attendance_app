@@ -16,6 +16,7 @@ on:
   pull_request:
     branches:
       - main
+      - codex/production-release-prep-2026-12-20
     paths:
       - "src/**"
       - "scripts/**"
