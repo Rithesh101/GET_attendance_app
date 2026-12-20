@@ -20,7 +20,6 @@ declare
   v_key text;
   v_count integer := 0;
   v_rows integer := 0;
-  v_admin_email text;
   v_start timestamptz := p_period_start_date::timestamp at time zone 'Asia/Kolkata';
   v_end timestamptz := p_period_end_date::timestamp at time zone 'Asia/Kolkata';
 begin
@@ -95,10 +94,7 @@ begin
      where p.role = 'admin' and p.is_active is true
      order by p.id
   loop
-    perform reporting_private.set_report_context(v_person.id, false);
-    select p.email into v_admin_email
-      from public.profiles p where p.id = v_person.id;
-    if not found or nullif(trim(v_admin_email), '') is null then
+    if not found or nullif(trim(v_person.email), '') is null then
       raise exception 'Active administrator profile has no deliverable email' using errcode = '42501';
     end if;
     v_key := p_report_type::text || '|admin_team|' || v_person.id::text || '|' || p_period_start_date::text || '|' || p_period_end_date::text;
@@ -107,7 +103,7 @@ begin
       recipient_email_snapshot, delivery_status, idempotency_key, authorization_id
     ) values (
       p_report_type, 'admin_team', v_start, v_end, v_person.id,
-      v_admin_email, 'pending', v_key, p_authorization_id
+      v_person.email, 'pending', v_key, p_authorization_id
     )
     on conflict (report_type, delivery_scope, period_start, period_end, recipient_profile_id)
     do update set
