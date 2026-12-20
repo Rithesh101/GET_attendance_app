@@ -89,7 +89,7 @@ begin
   -- One independent idempotent admin_team delivery for every active admin.
   perform reporting_private.set_report_context(null, true);
   for v_person in
-    select p.id
+    select p.id, p.email
       from public.profiles p
      where p.role = 'admin' and p.is_active is true
      order by p.id
