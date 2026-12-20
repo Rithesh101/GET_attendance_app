@@ -74,6 +74,7 @@ function routingClient({ devices = [], statusError = null, rpcData = { success: 
   const calls = [];
   return {
     calls,
+    auth: { getUser: async () => ({ data: { user: { id: 'admin-1' } }, error: null }) },
     rpc: async (name, args) => {
       calls.push({ type: 'rpc', name, args });
       if (name === 'device_security_status') return { data: devices, error: statusError };
@@ -148,4 +149,26 @@ test('unknown rollout mode fails closed', async () => {
   const client = routingClient();
   await assert.rejects(verifyPunchForMode(client, 'punch_in', testPosition, 'unexpected'), /mode is invalid/i);
   assert.equal(client.calls.length, 0);
+});
+
+
+test('admin enrollment routing considers only the signed-in admin device', async () => {
+  const client = routingClient({ devices: [
+    { employee_id: 'employee-1', status: 'ACTIVE' },
+    { employee_id: 'admin-1', status: 'PENDING_APPROVAL' },
+  ] });
+  const result = await verifyPunchForMode(client, 'punch_in', testPosition, 'enrollment');
+  assert.equal(result.record_id, 'legacy-1');
+  assert.equal(client.calls.some((call) => call.name === 'record_attendance'), true);
+});
+
+test('admin with an active own device must use WebAuthn even when other devices are pending', async () => {
+  mockBrowser(credential());
+  const client = routingClient({ devices: [
+    { employee_id: 'employee-1', status: 'PENDING_APPROVAL' },
+    { employee_id: 'admin-1', status: 'ACTIVE' },
+  ] });
+  const result = await verifyPunchForMode(client, 'punch_in', testPosition, 'enrollment');
+  assert.equal(result.record_id, 'device-1');
+  assert.equal(client.calls.some((call) => call.name === 'record_attendance'), false);
 });
