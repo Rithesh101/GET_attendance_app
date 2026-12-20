@@ -7,6 +7,7 @@
     "dev": "vite --host 0.0.0.0",
     "build": "vite build",
     "build:staging": "node scripts/assert-staging-target.js && vite build --mode staging",
+    "build:production": "node scripts/assert-production-target.js && vite build --mode production",
     "preview": "vite preview --host 0.0.0.0",
     "test": "node --test"
   },
