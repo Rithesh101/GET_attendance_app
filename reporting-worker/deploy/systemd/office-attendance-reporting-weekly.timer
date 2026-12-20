@@ -1,0 +1,12 @@
+[Unit]
+Description=Weekly attendance reporting schedule
+
+[Timer]
+OnCalendar=Mon *-*-* 04:00:00 UTC
+Persistent=true
+AccuracySec=1s
+Unit=office-attendance-reporting.service
+
+[Install]
+WantedBy=timers.target
+

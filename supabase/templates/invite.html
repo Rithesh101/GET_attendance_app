@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="en">
+  <body style="margin:0;background:#f4f6fb;color:#172033;font-family:Arial,sans-serif">
+    <main style="max-width:560px;margin:32px auto;padding:28px;background:#fff;border:1px solid #e8ebf2;border-radius:14px">
+      <p style="color:#087f5b;font-size:12px;font-weight:bold;letter-spacing:1px">OFFICE ATTENDANCE</p>
+      <h1 style="font-size:22px">You are invited to your company attendance portal</h1>
+      <p>An administrator invited you to join the internal Office Attendance portal.</p>
+      <p>Use the secure invitation link below to verify your company email, complete your profile, and choose your own password. Then sign in and register your personal smartphone. Attendance stays unavailable until an administrator approves your device.</p>
+      <p style="margin:26px 0"><a href="{{ .ConfirmationURL }}" style="display:inline-block;padding:12px 18px;border-radius:8px;background:#0d9b70;color:#fff;text-decoration:none;font-weight:bold">Accept invitation</a></p>
+      <p>This invitation link expires according to the company's Supabase Auth email expiry setting (one hour in the local configuration). If it expires, contact your administrator for a fresh invitation.</p>
+      <p>For help, contact your company attendance administrator.</p>
+      <p style="color:#8993a5;font-size:12px">If you were not expecting this invitation, you can ignore this message. No password is included in this email.</p>
+    </main>
+  </body>
+</html>

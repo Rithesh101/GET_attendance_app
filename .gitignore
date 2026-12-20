@@ -9,6 +9,7 @@ dist-ssr/
 .env
 .env.*
 !.env.example
+.env.local
 
 # Logs
 *.log
@@ -23,3 +24,6 @@ Thumbs.db
 
 # Local testing
 *.local
+#
+749d1792-6272-49ca-9483-b33092a8c3cb
+supabase/backups/
