@@ -69,7 +69,7 @@ export async function registerDevice(supabase, label) {
   if (!credential) throw new Error('Device registration was cancelled.');
   return edge(supabase, { operation: 'registration-verify', challengeId, response: serializeRegistration(credential), label });
 }
-const DEVICE_SECURITY_MODE = import.meta.env.VITE_DEVICE_SECURITY_MODE || 'legacy';
+const DEVICE_SECURITY_MODE = import.meta.env?.VITE_DEVICE_SECURITY_MODE || 'legacy';
 const VALID_DEVICE_SECURITY_MODES = new Set(['legacy', 'enrollment', 'enforced']);
 
 export function getDeviceSecurityMode() {
@@ -101,8 +101,7 @@ async function shouldUseEnrollmentFallback(supabase) {
   throw new Error('Your device is rejected or revoked. Contact the administrator to resolve device access before punching attendance.');
 }
 
-export async function verifyPunch(supabase, action, position) {
-  const mode = getDeviceSecurityMode();
+export async function verifyPunchForMode(supabase, action, position, mode) {
   if (mode === 'legacy') return recordLegacyPunch(supabase, action, position);
   if (mode === 'enrollment' && await shouldUseEnrollmentFallback(supabase)) {
     return recordLegacyPunch(supabase, action, position);
@@ -120,4 +119,8 @@ export async function verifyPunch(supabase, action, position) {
   }
   if (!credential) throw new Error('Device verification was cancelled. No attendance was recorded.');
   return edge(supabase, { operation: 'attendance-verify', challengeId, action, response: serializeAssertion(credential), position });
+}
+
+export async function verifyPunch(supabase, action, position) {
+  return verifyPunchForMode(supabase, action, position, getDeviceSecurityMode());
 }
