@@ -140,9 +140,11 @@ class DatabaseAdapterTests(unittest.TestCase):
 
     def test_config_rejects_non_worker_identity_and_unverified_remote_tls(self):
         base = {
-            "REPORT_DATABASE_URL": "postgresql://report_worker:placeholder@db.irsmmxgwzvoxlsmolhjk.supabase.co:5432/postgres",
+            "REPORT_DATABASE_URL": "postgresql://report_worker.irsmmxgwzvoxlsmolhjk:placeholder@aws-1-ap-south-1.pooler.supabase.com:5432/postgres",
             "REPORT_DATABASE_SSLMODE": "verify-full",
+            "REPORT_ENVIRONMENT": "staging",
             "REPORT_EXPECTED_PROJECT_REF": "irsmmxgwzvoxlsmolhjk",
+            "REPORT_DATABASE_SSLROOTCERT": __file__,
         }
         settings_from_env = Settings.from_env(environ=base)
         self.assertEqual(settings_from_env.database_sslmode, "verify-full")
@@ -156,21 +158,52 @@ class DatabaseAdapterTests(unittest.TestCase):
 
     def test_remote_target_requires_exact_staging_ref_and_matching_host(self):
         base = {
-            "REPORT_DATABASE_URL": "postgresql://report_worker:placeholder@db.irsmmxgwzvoxlsmolhjk.supabase.co/postgres",
+            "REPORT_DATABASE_URL": "postgresql://report_worker.irsmmxgwzvoxlsmolhjk:placeholder@aws-1-ap-south-1.pooler.supabase.com:5432/postgres",
             "REPORT_DATABASE_SSLMODE": "verify-full",
+            "REPORT_ENVIRONMENT": "staging",
+            "REPORT_DATABASE_SSLROOTCERT": __file__,
         }
         cases = [
             {},
-            {"REPORT_EXPECTED_PROJECT_REF": "production-project-ref"},
+            {"REPORT_EXPECTED_PROJECT_REF": "hvncsmosxmyrnrwrouao"},
             {"REPORT_EXPECTED_PROJECT_REF": "irsmmxgwzvoxlsmolhjk", "REPORT_DATABASE_URL": "not-a-database-url"},
             {"REPORT_EXPECTED_PROJECT_REF": "irsmmxgwzvoxlsmolhjk", "REPORT_DATABASE_URL": "postgresql://report_worker:placeholder@db.irsmmxgwzvoxlsmolhjk.supabase.co:invalid/postgres"},
-            {"REPORT_EXPECTED_PROJECT_REF": "irsmmxgwzvoxlsmolhjk", "REPORT_DATABASE_URL": "postgresql://report_worker:placeholder@db.other-project.supabase.co/postgres"},
+            {"REPORT_EXPECTED_PROJECT_REF": "irsmmxgwzvoxlsmolhjk", "REPORT_DATABASE_URL": "postgresql://report_worker.irsmmxgwzvoxlsmolhjk:placeholder@aws-1-ap-southeast-2.pooler.supabase.com:5432/postgres"},
             {"REPORT_EXPECTED_PROJECT_REF": "irsmmxgwzvoxlsmolhjk", "REPORT_DATABASE_URL": "postgresql://report_worker:placeholder@pooler.supabase.com:6543/postgres"},
         ]
         for override in cases:
             with self.subTest(override=tuple(sorted(override))):
                 with self.assertRaises(ConfigurationError):
                     Settings.from_env(environ={**base, **override})
+
+    def test_staging_and_production_targets_are_explicit_and_isolated(self):
+        targets = {
+            "staging": ("irsmmxgwzvoxlsmolhjk", "aws-1-ap-south-1.pooler.supabase.com"),
+            "production": ("hvncsmosxmyrnrwrouao", "aws-1-ap-southeast-2.pooler.supabase.com"),
+        }
+        other_targets = {"staging": targets["production"], "production": targets["staging"]}
+        for environment, (project_ref, host) in targets.items():
+            other_ref, other_host = other_targets[environment]
+            with self.subTest(environment=environment):
+                valid = {
+                    "REPORT_ENVIRONMENT": environment,
+                    "REPORT_EXPECTED_PROJECT_REF": project_ref,
+                    "REPORT_DATABASE_URL": f"postgresql://report_worker.{project_ref}:placeholder@{host}:5432/postgres",
+                    "REPORT_DATABASE_SSLMODE": "verify-full",
+                    "REPORT_DATABASE_SSLROOTCERT": __file__,
+                }
+                self.assertEqual(Settings.from_env(environ=valid).environment, environment)
+                wrongs = [
+                    {"REPORT_EXPECTED_PROJECT_REF": other_ref},
+                    {"REPORT_DATABASE_URL": f"postgresql://report_worker.{project_ref}:placeholder@{other_host}:5432/postgres"},
+                    {"REPORT_DATABASE_URL": f"postgresql://report_worker:placeholder@{host}:5432/postgres"},
+                    {"REPORT_DATABASE_URL": f"postgresql://report_worker.{project_ref}:placeholder@{host}:5432/other"},
+                    {"REPORT_DATABASE_SSLMODE": "require"},
+                    {"REPORT_DATABASE_SSLROOTCERT": "relative-ca.pem"},
+                ]
+                for override in wrongs:
+                    with self.subTest(override=override), self.assertRaises(ConfigurationError):
+                        Settings.from_env(environ={**valid, **override})
 
     def test_invalid_target_is_rejected_before_connector_runs(self):
         called = False
@@ -182,8 +215,11 @@ class DatabaseAdapterTests(unittest.TestCase):
 
         with self.assertRaises(ConfigurationError):
             Settings.from_env(send=True, environ={
-                "REPORT_DATABASE_URL": "postgresql://report_worker:placeholder@db.production.supabase.co/postgres",
+                "REPORT_DATABASE_URL": "postgresql://report_worker.hvncsmosxmyrnrwrouao:placeholder@aws-1-ap-southeast-2.pooler.supabase.com:5432/postgres",
                 "REPORT_DATABASE_SSLMODE": "verify-full",
+                "REPORT_ENVIRONMENT": "staging",
+                "REPORT_EXPECTED_PROJECT_REF": "irsmmxgwzvoxlsmolhjk",
+                "REPORT_DATABASE_SSLROOTCERT": __file__,
                 "REPORT_SMTP_USERNAME": "sender@example.invalid",
                 "REPORT_SMTP_PASSWORD": "test-only-value",
                 "REPORT_SMTP_FROM": "sender@example.invalid",

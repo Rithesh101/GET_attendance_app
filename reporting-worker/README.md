@@ -18,7 +18,7 @@ The database URL must name the `report_worker` role. The local Phase 4E role cur
 
 When local Docker is available, a trusted database administrator can set the local-only worker password from an interactive `psql` session with `\password report_worker`; enter it at the hidden prompt and store it in a local secret manager. Do not put a password in a SQL command, shell history, migration, or this repository. This phase does not provision a password.
 
-For local PostgreSQL, `REPORT_DATABASE_SSLMODE=disable` is accepted only for loopback hosts. For non-local hosts, the worker enforces `verify-full` certificate verification. Provide `REPORT_DATABASE_SSLROOTCERT` when the database certificate authority is not in the system trust store.
+For local PostgreSQL, `REPORT_DATABASE_SSLMODE=disable` is accepted only for loopback hosts. Hosted connections require `REPORT_ENVIRONMENT=staging` or `production`; the selector, expected project ref, exact Session Pooler host, project-qualified worker username, port 5432, `/postgres` database, `verify-full`, and an existing absolute CA certificate path must all match the selected environment before the connector runs. Staging is pinned to `irsmmxgwzvoxlsmolhjk` / `aws-1-ap-south-1.pooler.supabase.com`; production is pinned to `hvncsmosxmyrnrwrouao` / `aws-1-ap-southeast-2.pooler.supabase.com`. A credential URL or project ref from the other environment is rejected. Keep each environment's URL credential and CA file separate. The previous direct staging endpoint remains accepted when selected as staging.
 
 ## Configuration
 
@@ -26,6 +26,7 @@ Required for both modes:
 
 - `REPORT_DATABASE_URL`: PostgreSQL URL for `report_worker`.
 - `REPORT_DATABASE_SSLMODE`: local `disable` or `verify-full`; non-local must be `verify-full`.
+- Hosted only: `REPORT_ENVIRONMENT`, `REPORT_EXPECTED_PROJECT_REF`, and `REPORT_DATABASE_SSLROOTCERT` must match the selected environment. See `deploy/worker.conf.example` and `deploy/worker.production.conf.example`.
 
 Required only for `--send`:
 

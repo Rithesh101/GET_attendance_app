@@ -1,0 +1,17 @@
+# Separate production file. Install only on an explicitly approved production worker.
+# Secrets stay in systemd credential files and are not stored in this configuration.
+REPORT_ENVIRONMENT=production
+REPORT_DATABASE_SSLMODE=verify-full
+REPORT_DATABASE_SSLROOTCERT=/etc/office-attendance-reporting/ca/supabase-production-ca.crt
+REPORT_EXPECTED_PROJECT_REF=hvncsmosxmyrnrwrouao
+REPORT_SMTP_HOST=smtp.gmail.com
+REPORT_SMTP_PORT=587
+REPORT_SMTP_USERNAME=replace-with-approved-workspace-account@example.invalid
+REPORT_SMTP_FROM=replace-with-approved-workspace-account@example.invalid
+REPORT_DELIVERY_LEASE_SECONDS=1800
+REPORT_MAX_RUNTIME_SECONDS=1200
+REPORT_SMTP_TIMEOUT=30
+REPORT_LOG_LEVEL=INFO
+# Database credential file must contain a URL for
+# report_worker.hvncsmosxmyrnrwrouao@aws-1-ap-southeast-2.pooler.supabase.com:5432/postgres.
+# Supply it with REPORT_DATABASE_URL_FILE through the existing systemd credential mechanism.

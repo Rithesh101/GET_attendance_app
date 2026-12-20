@@ -61,6 +61,7 @@ class DeploymentTests(unittest.TestCase):
                 "REPORT_SMTP_FROM": "sender@example.invalid",
                 "REPORT_DATABASE_SSLMODE": "verify-full",
                 "REPORT_EXPECTED_PROJECT_REF": "irsmmxgwzvoxlsmolhjk",
+                "REPORT_ENVIRONMENT": "staging",
                 "REPORT_DELIVERY_LEASE_SECONDS": "1800",
                 "REPORT_MAX_RUNTIME_SECONDS": "1200",
             }
