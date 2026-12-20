@@ -102,6 +102,7 @@ async function shouldUseEnrollmentFallback(supabase) {
 }
 
 export async function verifyPunchForMode(supabase, action, position, mode) {
+  if (!VALID_DEVICE_SECURITY_MODES.has(mode)) throw new Error('Device-security rollout mode is invalid. Contact the administrator.');
   if (mode === 'legacy') return recordLegacyPunch(supabase, action, position);
   if (mode === 'enrollment' && await shouldUseEnrollmentFallback(supabase)) {
     return recordLegacyPunch(supabase, action, position);
