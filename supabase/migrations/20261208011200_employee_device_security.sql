@@ -43,10 +43,9 @@ alter table device_private.registration_challenges enable row level security;
 alter table device_private.attendance_challenges enable row level security;
 alter table device_private.security_audit enable row level security;
 
--- Remove the old client-callable bypass. The verified Edge Function uses a
--- single, narrowly scoped service-role RPC below; authenticated cannot call it.
--- Preserve the legacy attendance RPC during controlled enrollment.
--- Final revocation is isolated in the scheduled enforcement migration.
+-- Install device-security infrastructure without disabling the existing
+-- attendance RPC. Legacy access remains available during controlled enrollment.
+-- Final revocation is isolated in the separately scheduled enforcement migration.
 
 create function public.device_security_status()
 returns jsonb language plpgsql stable security definer set search_path=public,device_private,pg_temp as $$
