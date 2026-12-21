@@ -76,8 +76,8 @@ export function getDeviceSecurityMode() {
   return DEVICE_SECURITY_MODE;
 }
 
-async function recordLegacyPunch(supabase, action, position) {
-  const { data, error } = await supabase.rpc('record_attendance', {
+async function recordLegacyPunch(supabase, action, position, rpcName = 'record_attendance') {
+  const { data, error } = await supabase.rpc(rpcName, {
     p_action: action,
     p_lat: position.lat,
     p_lng: position.lng,
@@ -113,7 +113,7 @@ export async function verifyPunchForMode(supabase, action, position, mode) {
   if (!VALID_DEVICE_SECURITY_MODES.has(mode)) throw new Error('Device-security rollout mode is invalid. Contact the administrator.');
   if (mode === 'legacy') return recordLegacyPunch(supabase, action, position);
   if (mode === 'enrollment' && await shouldUseEnrollmentFallback(supabase)) {
-    return recordLegacyPunch(supabase, action, position);
+    return recordLegacyPunch(supabase, action, position, 'record_attendance_enrollment');
   }
   assertAvailable();
   const { challengeId, options } = await edge(supabase, { operation: 'attendance-options', action });
