@@ -193,8 +193,8 @@ Deno.serve(async (req) => {
       catch { console.error('WebAuthn registration verification rejected.'); throw new Error('This smartphone could not complete secure device verification. Please try again or contact the administrator.'); }
       const info = verification.registrationInfo;
       if (!verification.verified || !info || !info.credential
-        || !['singleDevice', 'multiDevice'].includes(info.credentialDeviceType)
-        || (info.credentialDeviceType === 'singleDevice' && info.credentialBackedUp)) {
+        || info.credentialDeviceType !== 'singleDevice'
+        || info.credentialBackedUp) {
         await rpc('device_server_audit', { p_user: user.id, p_event: 'unsupported_authenticator', p_detail: 'Unsupported or inconsistent authenticator backup state' });
         return respond({ error: 'This authenticator could not be verified. Use a supported passkey on your smartphone and try again.' }, 422);
       }
