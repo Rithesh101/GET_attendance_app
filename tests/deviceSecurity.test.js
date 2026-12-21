@@ -72,6 +72,7 @@ test('device registration fails closed in an insecure or unsupported browser con
 
 function routingClient({ devices = [], statusError = null, rpcData = { success: true, action: 'punch_in', record_id: 'legacy-1', recorded_at: '2026-12-21T10:00:00Z' } } = {}) {
   const calls = [];
+  let edgeCallCount = 0;
   return {
     calls,
     auth: { getUser: async () => ({ data: { user: { id: 'admin-1' } }, error: null }) },
@@ -83,7 +84,8 @@ function routingClient({ devices = [], statusError = null, rpcData = { success: 
     },
     functions: { invoke: async (_name, { body }) => {
       calls.push({ type: 'edge', body });
-      return calls.length === 1
+      edgeCallCount += 1;
+      return edgeCallCount === 1
         ? { data: { challengeId: 'attendance-1', options: { challenge: b64([7]), userVerification: 'required', allowCredentials: [{ id: b64([2]), type: 'public-key' }] } }, error: null }
         : { data: { success: true, action: 'punch_in', record_id: 'device-1', recorded_at: '2026-12-21T10:00:00Z' }, error: null };
     } },
