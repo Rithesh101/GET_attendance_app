@@ -899,8 +899,9 @@ function DeviceSecurityPanel({ supabase, admin, userId }) {
   const deviceView = getEmployeeDeviceView(devices);
   const { active, pending, latest: own, status } = deviceView;
   const enrollmentMode = rolloutMode === 'enrollment';
-  const enrollmentFallbackAllowed = enrollmentMode && !active && (!own || pending);
-  const enrollmentBlocked = enrollmentMode && !active && own && !pending;
+  const hasRejectedOrRevoked = devices.some(device => device.status === 'REJECTED' || device.status === 'REVOKED');
+  const enrollmentFallbackAllowed = enrollmentMode && !active && !hasRejectedOrRevoked && (!own || pending);
+  const enrollmentBlocked = enrollmentMode && !active && (hasRejectedOrRevoked || (own && !pending));
   const deviceDescription = enrollmentFallbackAllowed
     ? 'Enrollment is in progress. You can continue punching with GPS/geofence verification while your first device is registered and awaiting approval. Once approved, punches require that device.'
     : enrollmentBlocked
