@@ -27,6 +27,8 @@ on:
       - "package.json"
       - "package-lock.json"
       - "vite.config.js"
+      - "supabase/**"
+      - "docs/**"
       - ".github/workflows/pwa-production-checks.yml"
 
 permissions:
@@ -48,3 +50,4 @@ jobs:
         env:
           VITE_SUPABASE_URL: https://hvncsmosxmyrnrwrouao.supabase.co
           VITE_SUPABASE_ANON_KEY: ci-public-placeholder-key
+          VITE_DEVICE_SECURITY_MODE: enrollment
