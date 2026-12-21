@@ -133,6 +133,12 @@ test('enrollment mode blocks rejected or revoked devices instead of silently fal
   }
 });
 
+test('enrollment mode does not fall back when a pending request coexists with a rejected device', async () => {
+  const client = routingClient({ devices: [{ status: 'PENDING_APPROVAL' }, { status: 'REJECTED' }] });
+  await assert.rejects(verifyPunchForMode(client, 'punch_in', testPosition, 'enrollment'), /rejected or revoked/i);
+  assert.equal(client.calls.some((call) => call.name === 'record_attendance'), false);
+});
+
 test('enrollment mode fails closed when device status cannot be checked', async () => {
   const client = routingClient({ statusError: new Error('database unavailable') });
   await assert.rejects(verifyPunchForMode(client, 'punch_in', testPosition, 'enrollment'), /status could not be verified/i);
