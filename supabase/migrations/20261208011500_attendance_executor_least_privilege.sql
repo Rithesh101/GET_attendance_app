@@ -35,9 +35,10 @@ grant execute on function public.device_server_commit_attendance(uuid,uuid,publi
 -- Neither the Edge executor nor the built-in service role needs table-level
 -- access to these attendance security resources. Preserve all other grants.
 revoke all privileges on table public.profiles, public.attendance_sessions, public.office_geofences
-  from service_role, attendance_executor;
-revoke execute on function public.record_attendance(public.attendance_action,double precision,double precision,double precision,timestamptz)
-  from service_role;
+  from attendance_executor;
+
+-- Preserve the existing service-role access during enrollment. The final
+-- scheduled enforcement migration revokes the legacy attendance RPC at cutover.
 
 comment on role attendance_executor is
   'Dedicated direct-Postgres identity for device-security Edge Function; only approved SECURITY DEFINER RPCs.';
