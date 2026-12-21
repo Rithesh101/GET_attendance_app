@@ -102,8 +102,11 @@ async function shouldUseEnrollmentFallback(supabase) {
     ownDevices = data.filter((device) => device.employee_id === authData.user.id);
   }
   if (ownDevices.some((device) => device.status === 'ACTIVE')) return false;
+  if (ownDevices.some((device) => device.status === 'REJECTED' || device.status === 'REVOKED')) {
+    throw new Error('Your device is rejected or revoked. Contact the administrator to resolve device access before punching attendance.');
+  }
   if (ownDevices.length === 0 || ownDevices.some((device) => device.status === 'PENDING_APPROVAL')) return true;
-  throw new Error('Your device is rejected or revoked. Contact the administrator to resolve device access before punching attendance.');
+  throw new Error('Your device status is not eligible for attendance. Contact the administrator.');
 }
 
 export async function verifyPunchForMode(supabase, action, position, mode) {
