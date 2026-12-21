@@ -3,6 +3,7 @@ name: PWA production release checks
 on:
   push:
     branches:
+      - codex/device-security-controlled-enrollment-2026-12-21
       - codex/production-release-prep-2026-12-20
       - main
     paths:
