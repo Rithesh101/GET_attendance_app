@@ -13,6 +13,8 @@ on:
       - "package.json"
       - "package-lock.json"
       - "vite.config.js"
+      - "supabase/**"
+      - "docs/**"
       - ".github/workflows/pwa-production-checks.yml"
   pull_request:
     branches:
