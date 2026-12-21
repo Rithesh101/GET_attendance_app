@@ -53,7 +53,7 @@ test('punch obtains an action challenge and forwards assertion plus GPS without 
     ? { data: { challengeId: 'attendance-1', options: { challenge: b64([7]), userVerification: 'required', allowCredentials: [{ id: b64([2]), type: 'public-key' }] } }, error: null }
     : { data: { success: true, action: 'punch_in' }, error: null }; } } };
   const position = { lat: 1, lng: 2, accuracy: 4, capturedAt: '2026-12-08T00:00:00Z' };
-  await verifyPunch(client, 'punch_in', position);
+  await verifyPunchForMode(client, 'punch_in', position, 'enforced');
   assert.equal(mockBrowser.getArgs.publicKey.userVerification, 'required');
   assert.deepEqual([...new Uint8Array(mockBrowser.getArgs.publicKey.allowCredentials[0].id)], [2]);
   assert.equal(calls[1].action, 'punch_in');
