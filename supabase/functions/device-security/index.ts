@@ -3,7 +3,11 @@ import { Pool } from 'jsr:@db/postgres@0.19.5';
 import { generateRegistrationOptions, verifyRegistrationResponse, generateAuthenticationOptions, verifyAuthenticationResponse } from 'jsr:@simplewebauthn/server@14.1.0';
 import { createAttendanceDatabaseUrl, withAttendanceExecutor } from './dbSecurity.js';
 
-const cors = { 'Access-Control-Allow-Origin': Deno.env.get('APP_ORIGIN') ?? '', 'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type', 'Access-Control-Allow-Methods': 'POST, OPTIONS', 'Content-Type': 'application/json' };
+const allowedOrigins = new Set([
+  Deno.env.get('APP_ORIGIN') ?? '',
+  'https://fdb58296.get-attendance-app.pages.dev',
+].filter(Boolean));
+const cors = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type', 'Access-Control-Allow-Methods': 'POST, OPTIONS', 'Content-Type': 'application/json' };
 const respond = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: cors });
 const url = Deno.env.get('SUPABASE_URL')!;
 const anon = Deno.env.get('SUPABASE_ANON_KEY') ?? (() => {
@@ -152,7 +156,8 @@ Deno.serve(async (req) => {
         },
       }, 503);
     }
-    if (req.headers.get('origin') !== origin) return respond({ error: 'Request origin is not allowed.' }, 403);
+    const requestOrigin = req.headers.get('origin') ?? '';
+    if (!allowedOrigins.has(requestOrigin)) return respond({ error: 'Request origin is not allowed.' }, 403);
     const token = req.headers.get('authorization')?.replace(/^Bearer\s+/i, '');
     if (!token) return respond({ error: 'Please sign in again.' }, 401);
     const auth = createClient(url, anon, { global: { headers: { Authorization: `Bearer ${token}` } }, auth: { persistSession: false, autoRefreshToken: false } });
@@ -189,7 +194,7 @@ Deno.serve(async (req) => {
       const { data: challengeRow, error } = await rpc('device_server_registration_challenge', { p_user: user.id, p_challenge_id: body.challengeId });
       if (error || !challengeRow) { await rpc('device_server_audit', { p_user: user.id, p_event: 'registration_failed', p_detail: 'Missing, expired, or replayed registration challenge' }); throw new Error('Registration challenge expired. Start again.'); }
       let verification;
-      try { verification = await verifyRegistrationResponse({ response: body.response, expectedChallenge: challengeRow.challenge, expectedOrigin: origin, expectedRPID: rpID, requireUserVerification: true }); }
+      try { verification = await verifyRegistrationResponse({ response: body.response, expectedChallenge: challengeRow.challenge, expectedOrigin: requestOrigin, expectedRPID: rpID, requireUserVerification: true }); }
       catch { console.error('WebAuthn registration verification rejected.'); throw new Error('This smartphone could not complete secure device verification. Please try again or contact the administrator.'); }
       const info = verification.registrationInfo;
       if (!verification.verified || !info || !info.credential
@@ -230,7 +235,7 @@ Deno.serve(async (req) => {
       const { data: credential, error: credentialError } = await rpc('device_server_credential', { p_user: user.id, p_device_id: challenge.device_id });
       if (credentialError || !credential || credential.status !== 'ACTIVE') throw new Error('Your approved device is no longer active. Contact the administrator.');
       let verification;
-      try { verification = await verifyAuthenticationResponse({ response: body.response, expectedChallenge: challenge.challenge, expectedOrigin: origin, expectedRPID: rpID, requireUserVerification: true, credential: { id: credential.credential_id, publicKey: fromB64url(credential.public_key), counter: credential.counter, transports: credential.transports } }); }
+      try { verification = await verifyAuthenticationResponse({ response: body.response, expectedChallenge: challenge.challenge, expectedOrigin: requestOrigin, expectedRPID: rpID, requireUserVerification: true, credential: { id: credential.credential_id, publicKey: fromB64url(credential.public_key), counter: credential.counter, transports: credential.transports } }); }
       catch { console.error('WebAuthn assertion verification rejected.'); await rpc('device_server_fail_challenge', { p_user: user.id, p_challenge_id: body.challengeId, p_reason: 'assertion verification failed' }); throw new Error('Device verification failed. No attendance was recorded.'); }
       if (!verification.verified || !verification.authenticationInfo.userVerified) { await rpc('device_server_fail_challenge', { p_user: user.id, p_challenge_id: body.challengeId, p_reason: 'user verification missing' }); throw new Error('Device verification failed. No attendance was recorded.'); }
       const p = body.position || {};
