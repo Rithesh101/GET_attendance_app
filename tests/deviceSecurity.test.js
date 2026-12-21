@@ -79,7 +79,7 @@ function routingClient({ devices = [], statusError = null, rpcData = { success: 
     rpc: async (name, args) => {
       calls.push({ type: 'rpc', name, args });
       if (name === 'device_security_status') return { data: devices, error: statusError };
-      if (name === 'record_attendance') return { data: rpcData, error: null };
+      if (name === 'record_attendance' || name === 'record_attendance_enrollment') return { data: rpcData, error: null };
       throw new Error('Unexpected RPC: ' + name);
     },
     functions: { invoke: async (_name, { body }) => {
@@ -106,14 +106,14 @@ test('enrollment mode permits legacy punch when no device has been registered', 
   const client = routingClient({ devices: [] });
   const result = await verifyPunchForMode(client, 'punch_in', testPosition, 'enrollment');
   assert.equal(result.record_id, 'legacy-1');
-  assert.deepEqual(client.calls.map((call) => call.name), ['device_security_status', 'record_attendance']);
+  assert.deepEqual(client.calls.map((call) => call.name), ['device_security_status', 'record_attendance_enrollment']);
 });
 
 test('enrollment mode permits legacy punch while first device enrollment is pending', async () => {
   const client = routingClient({ devices: [{ status: 'PENDING_APPROVAL' }] });
   const result = await verifyPunchForMode(client, 'punch_in', testPosition, 'enrollment');
   assert.equal(result.record_id, 'legacy-1');
-  assert.equal(client.calls.at(-1).name, 'record_attendance');
+  assert.equal(client.calls.at(-1).name, 'record_attendance_enrollment');
 });
 
 test('enrollment mode uses WebAuthn when an approved device exists', async () => {
@@ -121,7 +121,7 @@ test('enrollment mode uses WebAuthn when an approved device exists', async () =>
   const client = routingClient({ devices: [{ status: 'ACTIVE' }] });
   const result = await verifyPunchForMode(client, 'punch_in', testPosition, 'enrollment');
   assert.equal(result.record_id, 'device-1');
-  assert.equal(client.calls.some((call) => call.name === 'record_attendance'), false);
+  assert.equal(client.calls.some((call) => call.name === 'record_attendance' || call.name === 'record_attendance_enrollment'), false);
   assert.equal(client.calls.some((call) => call.type === 'edge'), true);
 });
 
@@ -167,7 +167,7 @@ test('admin enrollment routing considers only the signed-in admin device', async
   ] });
   const result = await verifyPunchForMode(client, 'punch_in', testPosition, 'enrollment');
   assert.equal(result.record_id, 'legacy-1');
-  assert.equal(client.calls.some((call) => call.name === 'record_attendance'), true);
+  assert.equal(client.calls.some((call) => call.name === 'record_attendance_enrollment'), true);
 });
 
 test('admin with an active own device must use WebAuthn even when other devices are pending', async () => {
