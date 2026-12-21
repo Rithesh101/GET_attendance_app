@@ -26,6 +26,10 @@ begin
     raise exception 'Your employee account is inactive or not configured';
   end if;
 
+  -- Serialize attendance fallback with device creation/approval/revocation.
+  -- The table trigger below takes the same per-employee transaction lock.
+  perform pg_advisory_xact_lock(7412026, hashtext(v_user::text));
+
   -- An approved device always requires WebAuthn. A rejected or revoked
   -- registration must never silently fall back to GPS-only attendance.
   if exists (
@@ -49,3 +53,27 @@ revoke all on function public.record_attendance_enrollment(
 grant execute on function public.record_attendance_enrollment(
   public.attendance_action, double precision, double precision, double precision, timestamptz
 ) to authenticated;
+
+
+-- Device changes and the enrollment fallback share a per-employee transaction
+-- lock. This closes the race where a device could become ACTIVE between the
+-- wrapper's status check and the legacy attendance write.
+create or replace function device_private.serialize_employee_device_change()
+returns trigger
+language plpgsql
+security definer
+set search_path = pg_catalog, pg_temp
+as $$
+begin
+  perform pg_advisory_xact_lock(7412026, hashtext(new.employee_id::text));
+  return new;
+end;
+$$;
+
+drop trigger if exists serialize_employee_device_change on device_private.employee_devices;
+create trigger serialize_employee_device_change
+before insert or update of employee_id, status
+on device_private.employee_devices
+for each row execute function device_private.serialize_employee_device_change();
+
+revoke all on function device_private.serialize_employee_device_change() from public, anon, authenticated, service_role;
