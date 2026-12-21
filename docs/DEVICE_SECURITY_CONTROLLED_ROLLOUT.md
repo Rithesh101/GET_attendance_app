@@ -11,7 +11,7 @@ Production Supabase project: hvncsmosxmyrnrwrouao (ap-southeast-2)
 
 ## Critical findings from the current release branch
 
-1. `supabase/migrations/20261208011200_employee_device_security.sql` creates the private device schema and functions, but also revokes `authenticated` execution on `public.record_attendance(...)` (near the beginning of the migration). Applying it at enrollment start would break the existing browser attendance flow.
+1. The staging database already has migration 112 applied, and authenticated execution on `public.record_attendance(...)` is revoked there. The new forward migration `20261221120000_guarded_enrollment_attendance_rpc.sql` adds the enrollment-only wrapper `record_attendance_enrollment(...)`; it permits GPS/geofence attendance only when the employee has no device or only a pending first enrollment, and blocks ACTIVE, REJECTED, and REVOKED device states.
 2. The current `src/main.jsx` calls `verifyPunch()` unconditionally for every punch. The device panel already supports employee registration and admin approval, but there is no legacy/enrollment-mode fallback in this frontend revision. Deploying it before all users are enrolled would lock out employees who have not yet registered an approved device.
 3. The Edge Function `device-security` is not deployed in production. Its database helper requires the dedicated `attendance_executor` login and currently validates a direct Supabase database hostname on port 5432 with TLS `verify-full`; it does not accept the Session Pooler hostname/qualified username used by the reporting worker. Direct endpoint reachability from the hosted Edge Function must be tested; do not assume the reporting worker's pooler configuration applies.
 4. Migration `20261208011500_attendance_executor_least_privilege.sql` creates the executor role but intentionally does not set its password. Provision the password out of band, never in SQL, source control, logs, or chat.
@@ -25,6 +25,8 @@ Production Supabase project: hvncsmosxmyrnrwrouao (ap-southeast-2)
 - Edit migration 112 so it installs the device schema, constraints, RLS, and functions but does **not** revoke `authenticated` execution on the legacy `record_attendance(...)` RPC.
 - Add a distinct, explicitly named enforcement migration for revoking legacy authenticated execution. Do not run this migration until the enforcement window.
 - Keep the database's existing table-write restrictions; do not grant direct attendance table writes to make legacy attendance work.
+- Keep the original `record_attendance(...)` unavailable to authenticated callers on environments where migration 112 already revoked it. During enrollment, expose only the guarded `record_attendance_enrollment(...)` wrapper to authenticated callers; it delegates to the existing strict GPS/geofence RPC only when the employee has no device or only a pending first enrollment.
+- The guarded wrapper and device insert/status changes share a per-employee transaction advisory lock, preventing an approval/revocation from racing the enrollment fallback.
 - Re-check migration dependencies and all grants/revokes in migration 115. Do not apply a migration based on filename/order alone; inspect the final SQL and compare with production ACLs.
 - Do not rerun baseline `001_initial.sql` or `002_geofence_reload_and_gps_fix.sql`. Production already has the base objects, although its migration history did not record those baseline scripts.
 
@@ -63,7 +65,7 @@ Never implement fallback based solely on a generic network/API error. Only the k
 
 1. Back up/export the relevant schema and confirm recovery access.
 2. Provision the dedicated `attendance_executor` password through a secure out-of-band secret channel. Verify its session identity is exactly `attendance_executor`; it must have no table/sequence grants and only the allowlisted device RPC execution grants.
-3. Apply only the reviewed, non-enforcement device schema/functions and privilege migrations. Do not apply the enforcement migration.
+3. Apply only the reviewed, non-enforcement device schema/functions, guarded enrollment wrapper, and privilege migrations. Do not apply the enforcement migration.
 4. Deploy `device-security` Edge Function with production-only secrets and exact APP_ORIGIN/RP ID.
 5. Run a production-safe health/registration-options check, then complete a controlled test with a designated test/admin account. Confirm no attendance row is written by registration.
 6. Confirm the old attendance path still works for a user without an approved device.
