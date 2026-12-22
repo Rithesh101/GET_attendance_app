@@ -199,7 +199,12 @@ function App() {
   }
 
   useEffect(() => {
-    if (view === 'employees' && isAuthorizedAdmin) void refreshEmployeeDirectory();
+    if (view !== 'employees' || !isAuthorizedAdmin) return undefined;
+    void refreshEmployeeDirectory();
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') void refreshEmployeeDirectory();
+    }, 15000);
+    return () => window.clearInterval(timer);
   }, [view, isAuthorizedAdmin]);
 
   useEffect(() => {
@@ -912,14 +917,30 @@ function DeviceSecurityPanel({ supabase, admin, userId }) {
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState('');
-  const refresh = async () => {
-    setLoading(true);
-    const { data, error } = await supabase.rpc('device_security_status');
-    if (error) setNotice(error.message || 'Device security status is unavailable.');
-    else { setDevices(data || []); setNotice(''); }
-    setLoading(false);
+  const refreshInFlight = useRef(false);
+  const refresh = async ({ silent = false } = {}) => {
+    if (refreshInFlight.current) return;
+    refreshInFlight.current = true;
+    if (!silent) setLoading(true);
+    try {
+      const { data, error } = await supabase.rpc('device_security_status');
+      if (error) setNotice(error.message || 'Device security status is unavailable.');
+      else { setDevices(data || []); setNotice(''); }
+    } catch {
+      setNotice('Device security status is temporarily unavailable.');
+    } finally {
+      refreshInFlight.current = false;
+      if (!silent) setLoading(false);
+    }
   };
-  useEffect(() => { void refresh(); }, [userId, admin]);
+  useEffect(() => {
+    let active = true;
+    void refresh();
+    const timer = window.setInterval(() => {
+      if (active && document.visibilityState === 'visible') void refresh({ silent: true });
+    }, 10000);
+    return () => { active = false; window.clearInterval(timer); };
+  }, [userId, admin]);
   const act = async (device, action) => {
     let reason = '';
     if (action !== 'approve') { reason = window.prompt(action === 'reject' ? 'Reason for rejecting this request:' : 'Reason for revoking this device:') || ''; if (!reason.trim()) return; }
