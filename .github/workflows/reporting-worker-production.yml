@@ -1,0 +1,116 @@
+name: Production attendance reports
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "Preview one delivery or send exactly one approved delivery"
+        required: true
+        type: choice
+        options:
+          - preview
+          - send
+      delivery_id:
+        description: "Exact production delivery UUID"
+        required: true
+        type: string
+  schedule:
+    - cron: "0 4 * * 1"
+    - cron: "0 4 1 * *"
+    - cron: "15 4 * * *"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: attendance-reporting-production
+  cancel-in-progress: false
+
+jobs:
+  scheduled-delivery:
+    if: github.event_name == 'schedule' && vars.REPORTING_RELEASE_ENABLED == 'true'
+    name: Scheduled queue processing
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: attendance-production
+    defaults:
+      run:
+        working-directory: reporting-worker
+    env:
+      REPORT_DATABASE_URL: ${{ secrets.REPORT_DATABASE_URL }}
+      REPORT_EXPECTED_PROJECT_REF: hvncsmosxmyrnrwrouao
+      REPORT_DATABASE_SSLMODE: verify-full
+      REPORT_DATABASE_SSLROOTCERT: ${{ github.workspace }}/reporting-worker/certs/supabase-root-2021.crt
+      REPORT_SMTP_HOST: smtp.gmail.com
+      REPORT_SMTP_PORT: "587"
+      REPORT_SMTP_USERNAME: ${{ secrets.REPORT_SMTP_USERNAME }}
+      REPORT_SMTP_PASSWORD: ${{ secrets.REPORT_SMTP_PASSWORD }}
+      REPORT_SMTP_FROM: ${{ secrets.REPORT_SMTP_FROM }}
+      REPORT_JOB_NAME: github-production-scheduled
+      REPORT_MAX_RUNTIME_SECONDS: "240"
+    steps:
+      - name: Checkout approved worker
+        uses: actions/checkout@v4
+        with:
+          ref: main
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install worker dependencies
+        run: python -m pip install -r requirements.txt
+      - name: Send eligible queued reports and recover expired claims
+        run: python -m app.worker --send
+
+  targeted-delivery:
+    if: github.event_name == 'workflow_dispatch'
+    name: Manual targeted production delivery
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: attendance-production
+    defaults:
+      run:
+        working-directory: reporting-worker
+    env:
+      REPORT_DATABASE_URL: ${{ secrets.REPORT_DATABASE_URL }}
+      REPORT_EXPECTED_PROJECT_REF: hvncsmosxmyrnrwrouao
+      REPORT_DATABASE_SSLMODE: verify-full
+      REPORT_DATABASE_SSLROOTCERT: ${{ github.workspace }}/reporting-worker/certs/supabase-root-2021.crt
+      REPORT_SMTP_HOST: smtp.gmail.com
+      REPORT_SMTP_PORT: "587"
+      REPORT_SMTP_USERNAME: ${{ secrets.REPORT_SMTP_USERNAME }}
+      REPORT_SMTP_PASSWORD: ${{ secrets.REPORT_SMTP_PASSWORD }}
+      REPORT_SMTP_FROM: ${{ secrets.REPORT_SMTP_FROM }}
+      REPORT_JOB_NAME: github-production-targeted
+      REPORT_MAX_RUNTIME_SECONDS: "240"
+    steps:
+      - name: Validate exact delivery input
+        env:
+          MODE: ${{ inputs.mode }}
+          DELIVERY_ID: ${{ inputs.delivery_id }}
+        run: |
+          python -c 'import uuid,sys; uuid.UUID(sys.argv[1])' "$DELIVERY_ID"
+          if [ "$MODE" != "preview" ] && [ "$MODE" != "send" ]; then
+            echo "Unsupported targeted operation."
+            exit 1
+          fi
+      - name: Checkout approved worker
+        uses: actions/checkout@v4
+        with:
+          ref: main
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install worker dependencies
+        run: python -m pip install -r requirements.txt
+      - name: Preview exactly one delivery (no claim and no SMTP)
+        if: inputs.mode == 'preview'
+        env:
+          DELIVERY_ID: ${{ inputs.delivery_id }}
+        run: python -m app.worker --preview-delivery-id "$DELIVERY_ID"
+      - name: Send exactly one delivery
+        if: inputs.mode == 'send'
+        env:
+          DELIVERY_ID: ${{ inputs.delivery_id }}
+        run: python -m app.worker --send-delivery-id "$DELIVERY_ID"
