@@ -8,6 +8,16 @@ const urlFromBytes = (value) => {
 const assertAvailable = () => {
   if (!window.isSecureContext || !navigator.credentials || !window.PublicKeyCredential) throw new Error('This browser does not support secure device verification. Use a supported smartphone browser over HTTPS.');
 };
+export function isSupportedSmartphoneBrowser(nav = navigator) {
+  if (nav.userAgentData?.mobile === true) return true;
+  const ua = nav.userAgent || '';
+  return /iPhone|iPod|Android.*Mobile|Mobile.*Android|Windows Phone/i.test(ua);
+}
+const assertSmartphone = () => {
+  if (!isSupportedSmartphoneBrowser()) {
+    throw new Error('Device registration is limited to smartphones. Open Office Attendance on your personal iPhone or Android phone to register it. Laptop and desktop registration is not supported.');
+  }
+};
 export function getEmployeeDeviceView(devices = []) {
   const active = devices.find((device) => device.status === 'ACTIVE') || null;
   const pending = devices.find((device) => device.status === 'PENDING_APPROVAL') || null;
@@ -55,6 +65,7 @@ function serializeAssertion(credential) {
 }
 export async function registerDevice(supabase, label) {
   assertAvailable();
+  assertSmartphone();
   const { challengeId, options } = await edge(supabase, { operation: 'registration-options' });
   options.challenge = bytesFromUrl(options.challenge);
   options.user.id = bytesFromUrl(options.user.id);
