@@ -11,7 +11,7 @@ class JsonFormatter(logging.Formatter):
             "logger": record.name,
             "event": record.getMessage(),
         }
-        for key in ("job_name", "run_id", "error_category", "deliveries_claimed", "successful_deliveries", "retryable_failures", "permanent_failures", "suppressed_deliveries", "expired_claims_recovered", "periods_reconciled", "delivery_rows_touched", "duration_seconds"):
+        for key in ("job_name", "run_id", "error_category", "deliveries_claimed", "successful_deliveries", "retryable_failures", "permanent_failures", "suppressed_deliveries", "expired_claims_recovered", "periods_reconciled", "delivery_rows_touched", "duration_seconds", "error_type", "safe_detail"):
             if hasattr(record, key):
                 payload[key] = getattr(record, key)
         return json.dumps(payload, separators=(",", ":"), default=str)
