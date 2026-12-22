@@ -10,11 +10,14 @@ from .exceptions import ConfigurationError
 LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1"}
 STAGING_PROJECT_REF = "irsmmxgwzvoxlsmolhjk"
 REHEARSAL_PROJECT_REF = "fntvrfaqxmangctugzhi"
-APPROVED_PROJECT_REFS = {STAGING_PROJECT_REF, REHEARSAL_PROJECT_REF}
+PRODUCTION_PROJECT_REF = "hvncsmosxmyrnrwrouao"
+APPROVED_PROJECT_REFS = {STAGING_PROJECT_REF, REHEARSAL_PROJECT_REF, PRODUCTION_PROJECT_REF}
 STAGING_DIRECT_HOST = f"db.{STAGING_PROJECT_REF}.supabase.co"
 REHEARSAL_DIRECT_HOST = f"db.{REHEARSAL_PROJECT_REF}.supabase.co"
+PRODUCTION_DIRECT_HOST = f"db.{PRODUCTION_PROJECT_REF}.supabase.co"
 STAGING_SESSION_POOLER_HOST = "aws-1-ap-south-1.pooler.supabase.com"
 REHEARSAL_SESSION_POOLER_HOST = "aws-1-ap-southeast-2.pooler.supabase.com"
+PRODUCTION_SESSION_POOLER_HOST = "aws-1-ap-southeast-2.pooler.supabase.com"
 EMAIL_RE = re.compile(r"^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?\.[A-Za-z]{2,63}$")
 
 
@@ -62,10 +65,10 @@ class Settings:
                 raise ConfigurationError("Local REPORT_DATABASE_URL must use the report_worker identity")
         else:
             if expected_ref not in APPROVED_PROJECT_REFS:
-                raise ConfigurationError("REPORT_EXPECTED_PROJECT_REF must identify an explicitly approved staging or rehearsal project")
+                raise ConfigurationError("REPORT_EXPECTED_PROJECT_REF must identify an explicitly approved staging, rehearsal, or production project")
 
             host = hostname.casefold()
-            if host in {STAGING_DIRECT_HOST, REHEARSAL_DIRECT_HOST}:
+            if host in {STAGING_DIRECT_HOST, REHEARSAL_DIRECT_HOST, PRODUCTION_DIRECT_HOST}:
                 if host != f"db.{expected_ref}.supabase.co":
                     raise ConfigurationError("Database host does not match REPORT_EXPECTED_PROJECT_REF")
                 if username != "report_worker":
@@ -74,7 +77,7 @@ class Settings:
                     raise ConfigurationError("Direct staging connections must use PostgreSQL port 5432")
             elif (host == STAGING_SESSION_POOLER_HOST and expected_ref == STAGING_PROJECT_REF) or (
                 host == REHEARSAL_SESSION_POOLER_HOST and expected_ref == REHEARSAL_PROJECT_REF
-            ):
+            ) or (host == PRODUCTION_SESSION_POOLER_HOST and expected_ref == PRODUCTION_PROJECT_REF):
                 expected_pooler_user = f"report_worker.{expected_ref}"
                 if username != expected_pooler_user:
                     raise ConfigurationError("Session Pooler connections must use the project-qualified report_worker identity")
@@ -90,7 +93,7 @@ class Settings:
                 if not ca_path.is_file():
                     raise ConfigurationError("REPORT_DATABASE_SSLROOTCERT must point to an installed CA certificate file")
             else:
-                raise ConfigurationError("REPORT_DATABASE_URL host is not an approved staging database endpoint")
+                raise ConfigurationError("REPORT_DATABASE_URL host is not an approved database endpoint for the pinned project")
 
         requested_sslmode = env.get("REPORT_DATABASE_SSLMODE", "disable" if is_local else "verify-full").strip().lower()
         if is_local:

@@ -8,6 +8,7 @@ from app.exceptions import ConfigurationError
 
 PROJECT_REF = "irsmmxgwzvoxlsmolhjk"
 REHEARSAL_PROJECT_REF = "fntvrfaqxmangctugzhi"
+PRODUCTION_PROJECT_REF = "hvncsmosxmyrnrwrouao"
 POOLER_HOST = "aws-1-ap-south-1.pooler.supabase.com"
 REHEARSAL_POOLER_HOST = "aws-1-ap-southeast-2.pooler.supabase.com"
 
@@ -148,6 +149,34 @@ class DatabaseEndpointConfigTests(unittest.TestCase):
         }
         settings = Settings.from_env(environ=env)
         self.assertEqual(settings.database_sslmode, "verify-full")
+
+
+    def test_accepts_pinned_production_session_pooler(self):
+        env = {
+            "REPORT_DATABASE_SSLMODE": "verify-full",
+            "REPORT_DATABASE_SSLROOTCERT": str(self.ca_file),
+            "REPORT_EXPECTED_PROJECT_REF": PRODUCTION_PROJECT_REF,
+            "REPORT_DATABASE_URL": (
+                f"postgresql://report_worker.{PRODUCTION_PROJECT_REF}:test%40password"
+                f"@aws-1-ap-southeast-2.pooler.supabase.com:5432/postgres"
+            ),
+        }
+        settings = Settings.from_env(environ=env)
+        self.assertEqual(settings.expected_project_ref, PRODUCTION_PROJECT_REF)
+        self.assertEqual(settings.database_sslmode, "verify-full")
+
+    def test_rejects_production_pooler_with_rehearsal_identity(self):
+        env = {
+            "REPORT_DATABASE_SSLMODE": "verify-full",
+            "REPORT_DATABASE_SSLROOTCERT": str(self.ca_file),
+            "REPORT_EXPECTED_PROJECT_REF": PRODUCTION_PROJECT_REF,
+            "REPORT_DATABASE_URL": (
+                f"postgresql://report_worker.{REHEARSAL_PROJECT_REF}:test@"
+                "aws-1-ap-southeast-2.pooler.supabase.com:5432/postgres"
+            ),
+        }
+        with self.assertRaises(ConfigurationError):
+            Settings.from_env(environ=env)
 
     def test_accepts_underscore_in_workspace_email_address(self):
         env = self.pooler_env(
