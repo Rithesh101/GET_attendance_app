@@ -226,7 +226,9 @@ def main(argv=None):
     except Exception as exc:
         _log(logger, logging.ERROR, "run_failed", job_name=args.job_name, run_id=run_id,
              duration_seconds=round(time.monotonic() - started, 3),
-             error_category="single_instance" if "another worker instance" in str(exc) else "database_or_worker")
+             error_category="single_instance" if "another worker instance" in str(exc) else "database_or_worker",
+             error_type=type(exc).__name__,
+             safe_detail=str(exc) if isinstance(exc, ConnectionError) else None)
         return 1
     finally:
         if database is not None:
