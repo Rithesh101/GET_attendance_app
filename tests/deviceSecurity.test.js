@@ -6,7 +6,7 @@ const b64 = (bytes) => Buffer.from(bytes).toString('base64url');
 const buffer = (...values) => Uint8Array.from(values).buffer;
 function mockBrowser(credential) {
   globalThis.window = { isSecureContext: true, PublicKeyCredential: class {} };
-  Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { credentials: { create: async (args) => { mockBrowser.createArgs = args; return credential; }, get: async (args) => { mockBrowser.getArgs = args; return credential; } } } });
+  Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { userAgent: 'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 Chrome/120.0 Mobile Safari/537.36', credentials: { create: async (args) => { mockBrowser.createArgs = args; return credential; }, get: async (args) => { mockBrowser.getArgs = args; return credential; } } } });
 }
 function credential(kind = 'assertion') {
   return { id: 'credential-id', rawId: buffer(1,2,3), type: 'public-key', authenticatorAttachment: 'platform', getClientExtensionResults: () => ({}),
@@ -179,4 +179,13 @@ test('admin with an active own device must use WebAuthn even when other devices 
   const result = await verifyPunchForMode(client, 'punch_in', testPosition, 'enrollment');
   assert.equal(result.record_id, 'device-1');
   assert.equal(client.calls.some((call) => call.name === 'record_attendance'), false);
+});
+
+test('device registration is blocked on desktop before a server challenge is requested', async () => {
+  globalThis.window = { isSecureContext: true, PublicKeyCredential: class {} };
+  Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/120.0', credentials: { create: async () => { throw new Error('must not be called'); } } } });
+  let called = false;
+  const client = { functions: { invoke: async () => { called = true; return { data: {}, error: null }; } } };
+  await assert.rejects(registerDevice(client, 'Laptop'), /limited to smartphones/i);
+  assert.equal(called, false);
 });
