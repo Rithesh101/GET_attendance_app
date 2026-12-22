@@ -39,14 +39,44 @@ begin
 $replacement$ || substring(v_def from v_end);
  execute v_def;
  foreach v_def in array array[
-  pg_get_functiondef('reporting_private.claim_next_delivery(integer)'::regprocedure),
-  pg_get_functiondef('reporting_private.claim_delivery_by_id(uuid,integer)'::regprocedure)
+  pg_get_functiondef('reporting_private.claim_next_delivery(integer)'::regprocedure)
  ] loop
   v_def := replace(v_def,'reporting_private.is_designated_admin(v_delivery.recipient_profile_id)','(v_role = ''admin'' and v_active is true and v_email = v_delivery.recipient_email_snapshot)');
   v_def := replace(v_def,'v_role = ''employee'' and (','v_role = ''employee'' and v_email = v_delivery.recipient_email_snapshot and (');
   if position('v_email = v_delivery.recipient_email_snapshot' in v_def)=0 then raise exception 'Claim recipient email snapshot check missing'; end if;
   execute v_def;
  end loop;
+
+ -- Production's original reporting baseline has only claim_next_delivery.
+ -- Derive a single-delivery variant from its now-hardened definition so
+ -- targeted previews/tests can claim exactly one delivery without draining the queue.
+ v_def := pg_get_functiondef('reporting_private.claim_next_delivery(integer)'::regprocedure);
+ v_def := replace(
+   v_def,
+   'FUNCTION reporting_private.claim_next_delivery(p_lease_seconds integer)',
+   'FUNCTION reporting_private.claim_delivery_by_id(p_delivery_id uuid, p_lease_seconds integer)'
+ );
+ v_def := replace(
+   v_def,
+   '  if p_lease_seconds is null or p_lease_seconds < 60 or p_lease_seconds > 1800 then',
+   '  if p_delivery_id is null then raise exception ''A delivery ID is required'' using errcode = ''22023''; end if;' || chr(10) ||
+   '  if p_lease_seconds is null or p_lease_seconds < 60 or p_lease_seconds > 1800 then'
+ );
+ v_def := replace(
+   v_def,
+   '     where d.delivery_status in (''pending'', ''retryable_failed'')',
+   '     where d.delivery_id = p_delivery_id' || chr(10) ||
+   '       and d.delivery_status in (''pending'', ''retryable_failed'')'
+ );
+ if position('FUNCTION reporting_private.claim_delivery_by_id(p_delivery_id uuid, p_lease_seconds integer)' in v_def)=0
+    or position('where d.delivery_id = p_delivery_id' in v_def)=0
+    or position('if p_delivery_id is null' in v_def)=0 then
+   raise exception 'Could not derive targeted delivery claim function safely';
+ end if;
+ execute v_def;
+ revoke all on function reporting_private.claim_delivery_by_id(uuid,integer) from public;
+ grant execute on function reporting_private.claim_delivery_by_id(uuid,integer) to report_worker;
+
  v_def := pg_get_functiondef('reporting_private.validate_claimed_recipient(uuid,uuid)'::regprocedure);
  v_def := replace(v_def,'elsif reporting_private.is_designated_admin(v_delivery.recipient_profile_id) then','elsif v_role = ''admin'' and v_active is true and v_email = v_delivery.recipient_email_snapshot then');
  v_def := replace(v_def,'if v_role <> ''employee'' then','if v_role <> ''employee'' or v_email is distinct from v_delivery.recipient_email_snapshot then');
