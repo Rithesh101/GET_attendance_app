@@ -42,13 +42,15 @@ $replacement$ || substring(v_def from v_end);
   pg_get_functiondef('reporting_private.claim_next_delivery(integer)'::regprocedure),
   pg_get_functiondef('reporting_private.claim_delivery_by_id(uuid,integer)'::regprocedure)
  ] loop
-  v_def := replace(v_def,'reporting_private.is_designated_admin(v_delivery.recipient_profile_id)','(v_role = ''admin'' and v_active is true)');
-  if position('(v_role = ''admin'' and v_active is true)' in v_def)=0 then raise exception 'Claim authorization pattern missing'; end if;
+  v_def := replace(v_def,'reporting_private.is_designated_admin(v_delivery.recipient_profile_id)','(v_role = ''admin'' and v_active is true and v_email = v_delivery.recipient_email_snapshot)');
+  v_def := replace(v_def,'v_role = ''employee'' and (','v_role = ''employee'' and v_email = v_delivery.recipient_email_snapshot and (');
+  if position('v_email = v_delivery.recipient_email_snapshot' in v_def)=0 then raise exception 'Claim recipient email snapshot check missing'; end if;
   execute v_def;
  end loop;
  v_def := pg_get_functiondef('reporting_private.validate_claimed_recipient(uuid,uuid)'::regprocedure);
- v_def := replace(v_def,'elsif reporting_private.is_designated_admin(v_delivery.recipient_profile_id) then','elsif v_role = ''admin'' and v_active is true then');
- if position('elsif v_role = ''admin'' and v_active is true then' in v_def)=0 then raise exception 'Validation authorization pattern missing'; end if;
+ v_def := replace(v_def,'elsif reporting_private.is_designated_admin(v_delivery.recipient_profile_id) then','elsif v_role = ''admin'' and v_active is true and v_email = v_delivery.recipient_email_snapshot then');
+ v_def := replace(v_def,'if v_role <> ''employee'' then','if v_role <> ''employee'' or v_email is distinct from v_delivery.recipient_email_snapshot then');
+ if position('v_email = v_delivery.recipient_email_snapshot' in v_def)=0 then raise exception 'Final recipient email snapshot check missing'; end if;
  execute v_def;
 end
 $migration$;
