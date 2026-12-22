@@ -398,9 +398,13 @@ Deno.serve(async (req) => {
             linkError = fallback.error;
           }
         }
-        const actionLink = generated?.properties?.action_link;
-        if (linkError || !actionLink) return response({ error: 'A fresh invitation link could not be generated. Please retry or reconcile this invitation.' }, 502);
-        const delivered = await sendInvitationEmail(email, fullName, actionLink);
+        const hashedToken = generated?.properties?.hashed_token;
+        const linkType = authUserResult.user.email_confirmed_at ? 'magiclink' : 'invite';
+        if (linkError || !hashedToken) return response({ error: 'A fresh invitation token could not be generated. Please retry or reconcile this invitation.' }, 502);
+        const actionLink = new URL('/welcome', origin);
+        actionLink.searchParams.set('invite_token', hashedToken);
+        actionLink.searchParams.set('invite_type', linkType);
+        const delivered = await sendInvitationEmail(email, fullName, actionLink.toString());
         if (!delivered) return response({ error: 'The invitation link was generated but email delivery failed. Check the attendance SMTP configuration.' }, 503);
       } else if (!authUserId) {
         const { data: users, error: usersError } = await admin.auth.admin.listUsers({ page: 1, perPage: 1000 });
@@ -409,16 +413,23 @@ Deno.serve(async (req) => {
           && candidate.user_metadata?.invitation_id === invite.id && candidate.invited_at && !candidate.email_confirmed_at);
         if (taggedUser) authUserId = taggedUser.id;
         else {
-          const { data, error } = await admin.auth.admin.inviteUserByEmail(email, {
-            data: { invitation_id: invite.id, full_name: fullName },
-            redirectTo: appUrl('/welcome'),
+          const fresh = await admin.auth.admin.generateLink({
+            type: 'invite', email,
+            options: { redirectTo: appUrl('/welcome'), data: { invitation_id: invite.id, full_name: fullName } },
           });
-          if (error || !data.user) {
+          const hashedToken = fresh.data?.properties?.hashed_token;
+          const invitedUser = fresh.data?.user;
+          if (fresh.error || !hashedToken || !invitedUser) {
             await admin.from('employee_invitations').update({ invitation_status: 'failed', updated_at: new Date().toISOString() }).eq('id', invite.id);
-            await admin.from('employee_admin_audit').insert({ actor_profile_id: user.id, invitation_id: invite.id, event_type: 'invitation_failed', reason: 'Auth invitation could not be sent' });
-            return response({ error: 'The invitation could not be sent. Retry from the directory or reconcile the existing Auth account.' }, 502);
+            await admin.from('employee_admin_audit').insert({ actor_profile_id: user.id, invitation_id: invite.id, event_type: 'invitation_failed', reason: 'Auth invitation token could not be generated' });
+            return response({ error: 'The invitation could not be generated. Retry from the directory or reconcile the existing Auth account.' }, 502);
           }
-          authUserId = data.user.id;
+          authUserId = invitedUser.id;
+          const actionLink = new URL('/welcome', origin);
+          actionLink.searchParams.set('invite_token', hashedToken);
+          actionLink.searchParams.set('invite_type', 'invite');
+          const delivered = await sendInvitationEmail(email, fullName, actionLink.toString());
+          if (!delivered) return response({ error: 'The invitation token was generated but email delivery failed. Check the attendance SMTP configuration.' }, 503);
         }
         const { error: linkError } = await admin.from('employee_invitations').update({
           auth_user_id: authUserId, invitation_status: 'inviting', updated_at: new Date().toISOString(),
