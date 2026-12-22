@@ -52,7 +52,7 @@ jobs:
       - name: Checkout approved worker
         uses: actions/checkout@v4
         with:
-          ref: codex/github-actions-production-worker-2026-12-23
+          ref: main
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
@@ -97,7 +97,7 @@ jobs:
       - name: Checkout approved worker
         uses: actions/checkout@v4
         with:
-          ref: codex/github-actions-production-worker-2026-12-23
+          ref: main
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
