@@ -12,7 +12,6 @@ WorkingDirectory=/opt/office-attendance-reporting/app/reporting-worker
 EnvironmentFile=/etc/office-attendance-reporting/worker.conf
 Environment=PYTHONUNBUFFERED=1
 Environment=REPORT_JOB_NAME=scheduled
-Environment=REPORT_EXPECTED_PROJECT_REF=irsmmxgwzvoxlsmolhjk
 Environment=REPORT_LOCK_FILE=/run/office-attendance-reporting/worker.lock
 Environment=REPORT_DATABASE_URL_FILE=%d/database-url
 Environment=REPORT_SMTP_PASSWORD_FILE=%d/smtp-password

@@ -3,13 +3,13 @@ name: Reporting worker tests
 on:
   push:
     branches:
-      - codex/isolated-report-delivery-2026-12-20
+      - codex/rehearsal-report-worker-2026-12-22
     paths:
       - "reporting-worker/**"
       - ".github/workflows/reporting-worker-tests.yml"
   pull_request:
     branches:
-      - codex/staging-release-2026-12-10
+      - codex/device-security-controlled-enrollment-2026-12-21
     paths:
       - "reporting-worker/**"
       - ".github/workflows/reporting-worker-tests.yml"

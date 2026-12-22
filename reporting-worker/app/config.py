@@ -9,8 +9,12 @@ from .exceptions import ConfigurationError
 
 LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1"}
 STAGING_PROJECT_REF = "irsmmxgwzvoxlsmolhjk"
+REHEARSAL_PROJECT_REF = "fntvrfaqxmangctugzhi"
+APPROVED_PROJECT_REFS = {STAGING_PROJECT_REF, REHEARSAL_PROJECT_REF}
 STAGING_DIRECT_HOST = f"db.{STAGING_PROJECT_REF}.supabase.co"
+REHEARSAL_DIRECT_HOST = f"db.{REHEARSAL_PROJECT_REF}.supabase.co"
 STAGING_SESSION_POOLER_HOST = "aws-1-ap-south-1.pooler.supabase.com"
+REHEARSAL_SESSION_POOLER_HOST = "aws-1-ap-southeast-2.pooler.supabase.com"
 EMAIL_RE = re.compile(r"^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?\.[A-Za-z]{2,63}$")
 
 
@@ -57,25 +61,29 @@ class Settings:
             if username != "report_worker":
                 raise ConfigurationError("Local REPORT_DATABASE_URL must use the report_worker identity")
         else:
-            if expected_ref != STAGING_PROJECT_REF:
-                raise ConfigurationError("REPORT_EXPECTED_PROJECT_REF must identify the approved staging project")
+            if expected_ref not in APPROVED_PROJECT_REFS:
+                raise ConfigurationError("REPORT_EXPECTED_PROJECT_REF must identify an explicitly approved staging or rehearsal project")
 
             host = hostname.casefold()
-            if host == STAGING_DIRECT_HOST:
+            if host in {STAGING_DIRECT_HOST, REHEARSAL_DIRECT_HOST}:
+                if host != f"db.{expected_ref}.supabase.co":
+                    raise ConfigurationError("Database host does not match REPORT_EXPECTED_PROJECT_REF")
                 if username != "report_worker":
                     raise ConfigurationError("Direct staging connections must use the report_worker identity")
                 if port not in (None, 5432):
                     raise ConfigurationError("Direct staging connections must use PostgreSQL port 5432")
-            elif host == STAGING_SESSION_POOLER_HOST:
+            elif (host == STAGING_SESSION_POOLER_HOST and expected_ref == STAGING_PROJECT_REF) or (
+                host == REHEARSAL_SESSION_POOLER_HOST and expected_ref == REHEARSAL_PROJECT_REF
+            ):
                 expected_pooler_user = f"report_worker.{expected_ref}"
                 if username != expected_pooler_user:
-                    raise ConfigurationError("Staging Session Pooler connections must use the project-qualified report_worker identity")
+                    raise ConfigurationError("Session Pooler connections must use the project-qualified report_worker identity")
                 if port != 5432:
-                    raise ConfigurationError("Staging Session Pooler connections must use port 5432")
+                    raise ConfigurationError("Session Pooler connections must use port 5432")
                 if parsed.path != "/postgres":
-                    raise ConfigurationError("Staging Session Pooler connections must target the postgres database")
+                    raise ConfigurationError("Session Pooler connections must target the postgres database")
                 if not database_sslrootcert:
-                    raise ConfigurationError("Staging Session Pooler connections require REPORT_DATABASE_SSLROOTCERT")
+                    raise ConfigurationError("Session Pooler connections require REPORT_DATABASE_SSLROOTCERT")
                 ca_path = Path(database_sslrootcert)
                 if not ca_path.is_absolute():
                     raise ConfigurationError("REPORT_DATABASE_SSLROOTCERT must be an absolute path")
