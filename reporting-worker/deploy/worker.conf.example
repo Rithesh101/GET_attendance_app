@@ -2,7 +2,7 @@
 # Secret values are supplied using systemd credentials, never this file.
 REPORT_DATABASE_SSLMODE=verify-full
 REPORT_DATABASE_SSLROOTCERT=/etc/office-attendance-reporting/ca/supabase-prod-ca.crt
-REPORT_EXPECTED_PROJECT_REF=irsmmxgwzvoxlsmolhjk
+REPORT_EXPECTED_PROJECT_REF=fntvrfaqxmangctugzhi
 REPORT_SMTP_HOST=smtp.gmail.com
 REPORT_SMTP_PORT=587
 REPORT_SMTP_USERNAME=reports@company.example
