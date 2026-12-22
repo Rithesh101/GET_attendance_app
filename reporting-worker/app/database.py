@@ -37,13 +37,16 @@ class Database:
             if actual_role != cls.LOGIN_ROLE:
                 connection.close()
                 raise RuntimeError("Unexpected database login role")
-        except Exception:
+        except Exception as exc:
             if connection is not None:
                 try:
                     connection.close()
                 except Exception:
                     pass
-            raise ConnectionError("Could not connect using the restricted report_worker database identity") from None
+            # Log only the exception class; never expose DSNs, credentials, or server messages.
+            raise ConnectionError(
+                f"Could not connect using the restricted report_worker database identity; cause_type={type(exc).__name__}"
+            ) from None
         return cls(connection)
 
     def close(self):
