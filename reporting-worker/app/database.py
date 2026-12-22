@@ -53,8 +53,15 @@ class Database:
                 reason = "dns_resolution"
             elif "timeout expired" in message or "connection timed out" in message:
                 reason = "network_timeout"
-            elif "certificate" in message or "ssl" in message or "tls" in message:
-                reason = "tls_validation"
+            elif "certificate verify failed" in message or "self-signed certificate" in message or "unable to get local issuer" in message:
+                reason = "tls_certificate_chain"
+            elif "hostname mismatch" in message or "doesn't match" in message:
+                reason = "tls_hostname_mismatch"
+            elif "root certificate file" in message or "sslrootcert" in message:
+                reason = "tls_ca_file"
+            elif "ssl" in message or "tls" in message:
+                reason = "tls_handshake"
+
             elif "connection refused" in message:
                 reason = "connection_refused"
             else:
