@@ -9,7 +9,10 @@ from .exceptions import ConfigurationError
 
 LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1"}
 STAGING_PROJECT_REF = "irsmmxgwzvoxlsmolhjk"
+REHEARSAL_PROJECT_REF = "fntvrfaqxmangctugzhi"
+APPROVED_PROJECT_REFS = {STAGING_PROJECT_REF, REHEARSAL_PROJECT_REF}
 STAGING_DIRECT_HOST = f"db.{STAGING_PROJECT_REF}.supabase.co"
+REHEARSAL_DIRECT_HOST = f"db.{REHEARSAL_PROJECT_REF}.supabase.co"
 STAGING_SESSION_POOLER_HOST = "aws-1-ap-south-1.pooler.supabase.com"
 EMAIL_RE = re.compile(r"^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?\.[A-Za-z]{2,63}$")
 
@@ -57,11 +60,13 @@ class Settings:
             if username != "report_worker":
                 raise ConfigurationError("Local REPORT_DATABASE_URL must use the report_worker identity")
         else:
-            if expected_ref != STAGING_PROJECT_REF:
-                raise ConfigurationError("REPORT_EXPECTED_PROJECT_REF must identify the approved staging project")
+            if expected_ref not in APPROVED_PROJECT_REFS:
+                raise ConfigurationError("REPORT_EXPECTED_PROJECT_REF must identify an explicitly approved staging or rehearsal project")
 
             host = hostname.casefold()
-            if host == STAGING_DIRECT_HOST:
+            if host in {STAGING_DIRECT_HOST, REHEARSAL_DIRECT_HOST}:
+                if host != f"db.{expected_ref}.supabase.co":
+                    raise ConfigurationError("Database host does not match REPORT_EXPECTED_PROJECT_REF")
                 if username != "report_worker":
                     raise ConfigurationError("Direct staging connections must use the report_worker identity")
                 if port not in (None, 5432):
