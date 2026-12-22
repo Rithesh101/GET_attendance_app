@@ -25,7 +25,7 @@ jobs:
       REPORT_DATABASE_SSLMODE: verify-full
       REPORT_DATABASE_SSLROOTCERT: ${{ github.workspace }}/reporting-worker/certs/supabase-root-2021.crt
     steps:
-      - name: Checkout approved worker branch
+      - name: Checkout merged worker from main
         uses: actions/checkout@v4
         with:
           ref: main
@@ -75,9 +75,9 @@ jobs:
           ) as conn:
               with conn.cursor() as cur:
                   cur.execute("""
-                      select current_database(), current_user,
+                      select current_database(), session_user,
                              coalesce((select ssl from pg_stat_ssl where pid = pg_backend_pid()), false),
-                             has_schema_privilege(current_user, 'reporting_private', 'USAGE'),
+                             has_schema_privilege(session_user, 'reporting_private', 'USAGE'),
                              to_regprocedure('reporting_private.claim_next_delivery(integer)') is not null,
                              to_regprocedure('reporting_private.claim_delivery_by_id(uuid,integer)') is not null,
                              to_regprocedure('reporting_private.validate_claimed_recipient(uuid,uuid)') is not null
@@ -86,7 +86,7 @@ jobs:
 
           if db != "postgres":
               raise SystemExit("FAIL: connected to an unexpected database.")
-          if role != f"report_worker.{expected_ref}":
+          if role != "report_worker":
               raise SystemExit("FAIL: connected using an unexpected database role.")
           if not tls:
               raise SystemExit("FAIL: PostgreSQL reports that TLS is not active.")
