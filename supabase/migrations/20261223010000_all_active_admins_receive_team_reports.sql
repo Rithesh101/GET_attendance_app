@@ -37,6 +37,7 @@ begin
     v_count := v_count + v_rows_changed;
   end loop;
 $replacement$ || substring(v_def from v_end);
+ v_def := replace(v_def, 'return v_count + v_rows_changed;', 'return v_count;');
  execute v_def;
  foreach v_def in array array[
   pg_get_functiondef('reporting_private.claim_next_delivery(integer)'::regprocedure)
