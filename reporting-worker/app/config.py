@@ -71,7 +71,7 @@ class Settings:
                     raise ConfigurationError("Direct staging connections must use the report_worker identity")
                 if port not in (None, 5432):
                     raise ConfigurationError("Direct staging connections must use PostgreSQL port 5432")
-            elif host == STAGING_SESSION_POOLER_HOST:
+            elif host == STAGING_SESSION_POOLER_HOST and expected_ref == STAGING_PROJECT_REF:
                 expected_pooler_user = f"report_worker.{expected_ref}"
                 if username != expected_pooler_user:
                     raise ConfigurationError("Staging Session Pooler connections must use the project-qualified report_worker identity")
