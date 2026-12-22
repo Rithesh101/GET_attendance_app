@@ -39,7 +39,7 @@ class ReportBuilderTests(unittest.TestCase):
         self.assertIn("Sample Employee", built.html)
         self.assertIn("Employee</th>", built.html)
         self.assertIn("Employees represented", built.html)
-        self.assertIn("Team-wide attendance summary for the designated administrator.", built.html)
+        self.assertIn("Team-wide attendance summary for an active administrator.", built.html)
         self.assertEqual(built.row_count, 1)
 
     def test_open_session_is_counted_without_inventing_punch_out(self):
