@@ -4,14 +4,15 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: "Safe rehearsal operation"
+        description: "Controlled rehearsal operation"
         required: true
         type: choice
         options:
           - dry-run
           - preview
+          - send
       delivery_id:
-        description: "Required only for preview: exact delivery UUID"
+        description: "Required for preview/send: exact delivery UUID"
         required: false
         type: string
 
@@ -24,7 +25,7 @@ concurrency:
 
 jobs:
   rehearsal:
-    name: Rehearsal only (no email sending)
+    name: Controlled rehearsal (targeted delivery only)
     runs-on: ubuntu-latest
     timeout-minutes: 10
     environment: attendance-rehearsal
@@ -38,6 +39,9 @@ jobs:
       REPORT_DATABASE_SSLROOTCERT: ${{ github.workspace }}/reporting-worker/certs/supabase-root-2021.crt
       REPORT_SMTP_HOST: smtp.gmail.com
       REPORT_SMTP_PORT: "587"
+      REPORT_SMTP_USERNAME: ${{ secrets.REPORT_SMTP_USERNAME }}
+      REPORT_SMTP_PASSWORD: ${{ secrets.REPORT_SMTP_PASSWORD }}
+      REPORT_SMTP_FROM: ${{ secrets.REPORT_SMTP_FROM }}
       REPORT_JOB_NAME: github-rehearsal
     steps:
       - name: Check out rehearsal worker branch
@@ -60,6 +64,8 @@ jobs:
         run: |
           if [ "$MODE" = "preview" ]; then
             python -c 'import uuid,sys; uuid.UUID(sys.argv[1])' "$DELIVERY_ID"
+          elif [ "$MODE" = "send" ]; then
+            python -c 'import uuid,sys; uuid.UUID(sys.argv[1])' "$DELIVERY_ID"
           elif [ "$MODE" != "dry-run" ]; then
             echo "Unsupported operation."
             exit 1
@@ -75,3 +81,9 @@ jobs:
         env:
           DELIVERY_ID: ${{ inputs.delivery_id }}
         run: python -m app.worker --preview-delivery-id "$DELIVERY_ID"
+
+      - name: Send exactly one authorized rehearsal delivery
+        if: inputs.mode == 'send'
+        env:
+          DELIVERY_ID: ${{ inputs.delivery_id }}
+        run: python -m app.worker --send-delivery-id "$DELIVERY_ID"
