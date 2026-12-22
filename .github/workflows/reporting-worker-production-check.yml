@@ -73,23 +73,25 @@ jobs:
               sslrootcert=str(ca_path),
               application_name="attendance-production-readonly-preflight",
           ) as conn:
+              # Verify TLS on the client-to-pooler connection. pg_stat_ssl may
+              # describe the pooler's backend connection, not this TLS session.
+              tls = conn.info.ssl_in_use
               with conn.cursor() as cur:
                   cur.execute("""
                       select current_database(), session_user,
-                             coalesce((select ssl from pg_stat_ssl where pid = pg_backend_pid()), false),
                              has_schema_privilege(session_user, 'reporting_private', 'USAGE'),
                              to_regprocedure('reporting_private.claim_next_delivery(integer)') is not null,
                              to_regprocedure('reporting_private.claim_delivery_by_id(uuid,integer)') is not null,
                              to_regprocedure('reporting_private.validate_claimed_recipient(uuid,uuid)') is not null
                   """)
-                  db, role, tls, schema_usage, claim_fn, targeted_claim_fn, validate_fn = cur.fetchone()
+                  db, role, schema_usage, claim_fn, targeted_claim_fn, validate_fn = cur.fetchone()
 
           if db != "postgres":
               raise SystemExit("FAIL: connected to an unexpected database.")
           if role != "report_worker":
               raise SystemExit("FAIL: connected using an unexpected database role.")
           if not tls:
-              raise SystemExit("FAIL: PostgreSQL reports that TLS is not active.")
+              raise SystemExit("FAIL: the client connection does not report an active TLS session.")
           if not schema_usage or not (claim_fn and targeted_claim_fn and validate_fn):
               raise SystemExit("FAIL: reporting schema/functions are not fully installed or not visible to the worker role.")
 
