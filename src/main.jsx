@@ -173,8 +173,9 @@ function App() {
     setEmployees([]);
     setFence(null);
     setView('home');
-    const hasInvitationContext = Boolean(session?.user?.user_metadata?.invitation_id);
-    if (userId && window.location.pathname !== '/welcome' && !hasInvitationContext) void loadData(userId);
+    // Invitation metadata can remain in an already-issued JWT after the server clears it.
+    // Only the explicit /welcome route may render onboarding; normal app URLs load the profile.
+    if (userId && window.location.pathname !== '/welcome') void loadData(userId);
   }, [session?.user?.id]);
 
   useEffect(() => { setSelectedEmployeeId('all'); }, [session?.user?.id]);
@@ -783,7 +784,7 @@ function App() {
   if (authScreen === 'setup') return <SetupNotice />;
   if (authScreen === 'auth-loading') return <main className="center-page" aria-live="polite" aria-busy="true"><div className="spinner"/><p>Checking your secure sign-in session…</p></main>;
   if (authScreen === 'auth-error') return <main className="center-page"><div className="login-card"><div className="brand-mark"><Building2 /></div><h1>Sign-in check failed</h1><p className="muted">{authProfileState.authError}</p><button className="primary" onClick={retryAuthInitialization}>Try again</button></div></main>;
-  if (session?.user?.id && (window.location.pathname === '/welcome' || session.user.user_metadata?.invitation_id)) return <InvitationAcceptanceScreen supabase={supabase} session={session}/>;
+  if (session?.user?.id && window.location.pathname === '/welcome') return <InvitationAcceptanceScreen supabase={supabase} session={session}/>;
   if (authPage === 'reset-password') return <PasswordRecoveryScreen valid={resetSessionValid && Boolean(session?.user?.id)} busy={busy} password={resetPassword} confirmation={resetConfirmation} setPassword={setResetPassword} setConfirmation={setResetConfirmation} passwordVisible={resetPasswordVisible} setPasswordVisible={setResetPasswordVisible} confirmationVisible={resetConfirmationVisible} setConfirmationVisible={setResetConfirmationVisible} onSubmit={saveNewPassword} onRequestAgain={() => {setAuthPage('forgot-password'); setResetSessionValid(false); setMessage({type:'',text:''});}} message={message}/>;
   if (authScreen === 'sign-in') return <main className="login-wrap"><div className="login-card"><div className="brand-mark"><Building2 /></div><p className="eyebrow">PRIVATE TEAM PORTAL</p><h1>{authPage === 'forgot-password' ? 'Reset your password' : authPage === 'reset-password' ? 'Choose a new password' : 'Office Attendance'}</h1><p className="muted">{authPage === 'forgot-password' ? 'Enter your company email to receive recovery instructions.' : authPage === 'reset-password' ? 'Set a new password for your company account.' : 'Sign in with your company account to record attendance.'}</p>{authPage === 'sign-in' && <form onSubmit={signIn} className="form"><label>Email<input type="email" value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="username" required /></label><label>Password<span className="password-control"><input type={passwordVisible ? 'text' : 'password'} value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" required /><button type="button" className="password-toggle" aria-label={passwordVisible ? 'Hide password' : 'Show password'} onClick={() => setPasswordVisible(v => !v)}>{passwordVisible ? <EyeOff size={17}/> : <Eye size={17}/>}</button></span></label><button className="primary full" disabled={busy}>{busy ? 'Signing in…' : 'Sign in'}</button><button type="button" className="text-button" onClick={() => { setAuthPage('forgot-password'); setMessage({type:'',text:''}); }}>Forgot password?</button></form>}{authPage === 'forgot-password' && <form onSubmit={requestPasswordReset} className="form"><label>Company email<input type="email" value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="email" required /></label><button className="primary full" disabled={busy}>{busy ? 'Sending…' : 'Send recovery email'}</button><button type="button" className="text-button" onClick={() => {setAuthPage('sign-in'); setMessage({type:'',text:''});}}>Back to sign in</button></form>}{authPage === 'reset-password' && <form onSubmit={saveNewPassword} className="form">{!resetSessionValid ? <p className="message error" role="alert">Recovery session unavailable or expired. Request a fresh recovery email.</p> : <><label>New password<input type="password" value={resetPassword} onChange={(e) => setResetPassword(e.target.value)} autoComplete="new-password" minLength={8} required /></label><label>Confirm new password<input type="password" value={resetConfirmation} onChange={(e) => setResetConfirmation(e.target.value)} autoComplete="new-password" minLength={8} required /></label><p className="tiny muted">Use at least 8 characters. Both entries must match.</p><button className="primary full" disabled={busy}>{busy ? 'Updating…' : 'Update password'}</button></>}<button type="button" className="text-button" onClick={() => {setAuthPage('forgot-password'); setResetSessionValid(false); setMessage({type:'',text:''});}}>Request a new recovery link</button></form>}<Message message={message} /></div></main>;
   if (authScreen === 'profile-loading') return <main className="center-page" aria-live="polite" aria-busy="true"><div className="spinner"/><p>Loading your attendance profile…</p></main>;
@@ -865,6 +866,7 @@ function InvitationAcceptanceScreen({supabase,session}) {
   const [busy,setBusy]=useState(false);
   const [message,setMessage]=useState({type:'',text:''});
   const [visible,setVisible]=useState(false);
+  const [completed,setCompleted]=useState(false);
   async function accept(event){
     event.preventDefault();
     const passwordError=validateNewPassword(password,confirmation);
@@ -872,12 +874,25 @@ function InvitationAcceptanceScreen({supabase,session}) {
     if(!fullName.trim()||fullName.trim().length>120||department.trim().length>120){setMessage({type:'error',text:'Check your name and department (maximum 120 characters).'});return;}
     setBusy(true);setMessage({type:'',text:''});
     const {error:authError}=await supabase.auth.updateUser({password});
-    if(authError){setBusy(false);setMessage({type:'error',text:'Your password could not be set. Open a fresh invitation link and try again.'});return;}
+    if(authError){
+      setBusy(false);
+      setMessage({type:'error',text:'Your invitation session is no longer valid or the password could not be updated. If this invitation was already accepted, return to sign in. Otherwise ask your administrator for a fresh invitation.'});
+      return;
+    }
     const {data,error}=await supabase.functions.invoke('employee-admin',{body:{action:'accept',full_name:fullName.trim(),department:department.trim()}});
     setBusy(false);
-    if(error||data?.error){setMessage({type:'error',text:data?.error||'Invitation could not be accepted. Contact your administrator.'});return;}
-    window.history.replaceState({},'','/');window.location.reload();
+    if(error||data?.error){
+      setMessage({type:'error',text:data?.error||'Invitation could not be accepted. If your account is already active, return to sign in; otherwise contact your administrator.'});
+      return;
+    }
+    setPassword('');setConfirmation('');setCompleted(true);
   }
+  async function continueToSignIn(){
+    setBusy(true);
+    await supabase.auth.signOut({scope:'local'});
+    window.location.replace('/');
+  }
+  if(completed) return <main className="center-page"><div className="login-card"><div className="brand-mark"><CheckCircle2/></div><p className="eyebrow">INVITATION ACCEPTED</p><h1>Your account is ready</h1><p className="muted">Your employee profile has been created and your password has been set. Sign in with your company email and the password you just created.</p><button className="primary full" disabled={busy} onClick={continueToSignIn}>{busy?'Signing out…':'Continue to sign in'}</button></div></main>;
   return <main className="login-wrap"><div className="login-card"><div className="brand-mark"><Building2/></div><p className="eyebrow">EMPLOYEE ONBOARDING</p><h1>Welcome to Office Attendance</h1><p className="muted">Verify your company email, complete your profile, and set your own password. Device enrollment follows after sign-in.</p><form className="form" onSubmit={accept}><label>Company email<input type="email" value={session.user.email||''} readOnly/></label><label>Full name<input value={fullName} maxLength={120} onChange={event=>setFullName(event.target.value)} required/></label><label>Department<input value={department} maxLength={120} onChange={event=>setDepartment(event.target.value)}/></label><label>New password<span className="password-control"><input type={visible?'text':'password'} autoComplete="new-password" minLength={8} value={password} onChange={event=>setPassword(event.target.value)} required/><button type="button" className="password-toggle" aria-label={visible?'Hide password':'Show password'} onClick={()=>setVisible(v=>!v)}>{visible?<EyeOff size={17}/>:<Eye size={17}/>}</button></span></label><label>Confirm password<input type="password" autoComplete="new-password" minLength={8} value={confirmation} onChange={event=>setConfirmation(event.target.value)} required/></label><p className="tiny muted">At least 8 characters, including uppercase, lowercase, and a number.</p><button className="primary full" disabled={busy}>{busy?'Setting up account…':'Accept invitation'}</button></form><Message message={message}/></div></main>;
 }
 function mergeAttendanceRows(current, incoming, limit) {
