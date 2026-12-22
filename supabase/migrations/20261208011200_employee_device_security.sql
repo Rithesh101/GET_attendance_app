@@ -43,15 +43,8 @@ alter table device_private.registration_challenges enable row level security;
 alter table device_private.attendance_challenges enable row level security;
 alter table device_private.security_audit enable row level security;
 
--- Close the direct-RPC bypass as soon as device security is installed.
--- During enrollment, clients may use only record_attendance_enrollment(),
--- whose server-side device-state check permits GPS fallback only for users
--- without an approved/rejected/revoked device. The wrapper's SECURITY DEFINER
--- owner can still invoke record_attendance() internally.
-revoke execute on function public.record_attendance(
-  public.attendance_action, double precision, double precision,
-  double precision, timestamptz
-) from public, anon, authenticated, service_role;
+-- Legacy attendance RPC revocation is intentionally deferred to the
+-- separate enforcement migration after controlled enrollment is complete.
 
 create function public.device_security_status()
 returns jsonb language plpgsql stable security definer set search_path=public,device_private,pg_temp as $$
