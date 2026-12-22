@@ -1,0 +1,101 @@
+name: Production reporting worker connectivity check
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: attendance-reporting-production
+  cancel-in-progress: false
+
+jobs:
+  connectivity:
+    name: Read-only production connectivity check
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: attendance-production
+    defaults:
+      run:
+        working-directory: reporting-worker
+    env:
+      REPORT_DATABASE_URL: ${{ secrets.REPORT_DATABASE_URL }}
+      REPORT_EXPECTED_PROJECT_REF: hvncsmosxmyrnrwrouao
+      REPORT_DATABASE_SSLMODE: verify-full
+      REPORT_DATABASE_SSLROOTCERT: ${{ github.workspace }}/reporting-worker/certs/supabase-root-2021.crt
+    steps:
+      - name: Checkout approved worker branch
+        uses: actions/checkout@v4
+        with:
+          ref: codex/github-actions-production-worker-2026-12-23
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install database driver
+        run: python -m pip install 'psycopg[binary]>=3.2,<4'
+
+      - name: Verify pinned production endpoint and read-only database access
+        run: |
+          python - <<'PY'
+          import os
+          from pathlib import Path
+          from urllib.parse import unquote, urlsplit
+          import psycopg
+
+          expected_ref = "hvncsmosxmyrnrwrouao"
+          expected_host = "aws-1-ap-southeast-2.pooler.supabase.com"
+          raw_url = os.environ.get("REPORT_DATABASE_URL", "")
+          if not raw_url:
+              raise SystemExit("FAIL: REPORT_DATABASE_URL is not configured in attendance-production.")
+
+          parsed = urlsplit(raw_url)
+          if parsed.scheme not in ("postgres", "postgresql"):
+              raise SystemExit("FAIL: database URL must use PostgreSQL.")
+          if parsed.hostname != expected_host or parsed.port != 5432 or parsed.path != "/postgres":
+              raise SystemExit("FAIL: endpoint must be the pinned Sydney Session Pooler on port 5432/database postgres.")
+          if unquote(parsed.username or "") != f"report_worker.{expected_ref}":
+              raise SystemExit("FAIL: database URL must use the project-qualified production report_worker role.")
+          if parsed.query or parsed.fragment:
+              raise SystemExit("FAIL: database URL must not contain query parameters or fragments.")
+
+          ca_path = Path(os.environ["REPORT_DATABASE_SSLROOTCERT"])
+          if not ca_path.is_file():
+              raise SystemExit("FAIL: Supabase root CA certificate is missing.")
+
+          with psycopg.connect(
+              raw_url,
+              connect_timeout=15,
+              sslmode="verify-full",
+              sslrootcert=str(ca_path),
+              application_name="attendance-production-readonly-preflight",
+          ) as conn:
+              with conn.cursor() as cur:
+                  cur.execute("""
+                      select current_database(), current_user,
+                             coalesce((select ssl from pg_stat_ssl where pid = pg_backend_pid()), false),
+                             has_schema_privilege(current_user, 'reporting_private', 'USAGE'),
+                             to_regprocedure('reporting_private.claim_next_delivery(integer)') is not null,
+                             to_regprocedure('reporting_private.claim_delivery_by_id(uuid,integer)') is not null,
+                             to_regprocedure('reporting_private.validate_claimed_recipient(uuid,uuid)') is not null
+                  """)
+                  db, role, tls, schema_usage, claim_fn, targeted_claim_fn, validate_fn = cur.fetchone()
+
+          if db != "postgres":
+              raise SystemExit("FAIL: connected to an unexpected database.")
+          if role != f"report_worker.{expected_ref}":
+              raise SystemExit("FAIL: connected using an unexpected database role.")
+          if not tls:
+              raise SystemExit("FAIL: PostgreSQL reports that TLS is not active.")
+          if not schema_usage or not (claim_fn and targeted_claim_fn and validate_fn):
+              raise SystemExit("FAIL: reporting schema/functions are not fully installed or not visible to the worker role.")
+
+          print("PASS: production endpoint pin verified.")
+          print("PASS: report_worker identity verified.")
+          print("PASS: TLS session active with certificate hostname verification.")
+          print("PASS: reporting schema and required claim/validation functions are present.")
+          print("PASS: read-only check completed; no queue rows changed and no email was sent.")
+          PY
