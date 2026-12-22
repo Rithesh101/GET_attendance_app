@@ -303,6 +303,11 @@ Deno.serve(async (req) => {
       const { error: acceptanceError } = await profileApi('accept_invitation', user.id,
         { targetId: user.id, invitationId: invite.id, fullName, department });
       if (acceptanceError) return response({ error: 'Your invitation could not be accepted. Ask an administrator to reconcile it.' }, 409);
+      // Remove the onboarding marker after the profile is activated so a
+      // subsequent app load cannot route this employee back into onboarding.
+      const cleanedMetadata = { ...(user.user_metadata || {}) };
+      delete cleanedMetadata.invitation_id;
+      await admin.auth.admin.updateUserById(user.id, { user_metadata: cleanedMetadata });
       const notified = await sendAdminNotification(admin, user.id, 'invitation_accepted', fullName);
       await admin.from('employee_admin_audit').insert({ actor_profile_id: user.id, target_profile_id: user.id, invitation_id: invite.id,
         event_type: notified ? 'notification_sent' : 'notification_not_configured_or_failed', event_data: { notification_type: 'invitation_accepted' } });
