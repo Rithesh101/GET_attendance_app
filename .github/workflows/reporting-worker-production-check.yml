@@ -36,7 +36,7 @@ jobs:
           python-version: "3.12"
 
       - name: Install database driver
-        run: python -m pip install 'psycopg[binary]>=3.2,<4'
+        run: python -m pip install 'psycopg[binary]>=3.3,<4'
 
       - name: Verify pinned production endpoint and read-only database access
         run: |
@@ -75,7 +75,7 @@ jobs:
           ) as conn:
               # Verify TLS on the client-to-pooler connection. pg_stat_ssl may
               # describe the pooler's backend connection, not this TLS session.
-              tls = conn.info.ssl_in_use
+              tls = conn.pgconn.ssl_in_use
               with conn.cursor() as cur:
                   cur.execute("""
                       select current_database(), session_user,
