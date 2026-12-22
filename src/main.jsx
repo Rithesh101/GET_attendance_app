@@ -778,6 +778,7 @@ function App() {
     const link = document.createElement('a'); link.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv' })); link.download = `attendance-${reportMonth}${suffix}.csv`; link.click(); URL.revokeObjectURL(link.href);
   }
 
+  if (window.location.pathname === '/welcome') return <InvitationLinkScreen supabase={supabase}/>;
   const authScreen = getAuthScreenState(authProfileState, isConfigured);
   if (authScreen === 'setup') return <SetupNotice />;
   if (authScreen === 'auth-loading') return <main className="center-page" aria-live="polite" aria-busy="true"><div className="spinner"/><p>Checking your secure sign-in session…</p></main>;
@@ -831,6 +832,31 @@ function App() {
 
 function SetupNotice() { return <main className="center-page"><div className="login-card"><div className="brand-mark"><Building2/></div><p className="eyebrow">ONE-TIME SETUP</p><h1>Connect your Supabase project</h1><p className="muted">Copy <code>.env.example</code> to <code>.env</code> and add your Supabase project URL and publishable/anon key. Then restart the development server.</p><div className="notice info">The browser key is intended to be public. Never put a Supabase secret/service-role key in this app.</div></div></main>; }
 function PasswordRecoveryScreen({valid,busy,password,confirmation,setPassword,setConfirmation,passwordVisible,setPasswordVisible,confirmationVisible,setConfirmationVisible,onSubmit,onRequestAgain,message}) { return <main className="login-wrap"><div className="login-card"><div className="brand-mark"><Building2/></div><p className="eyebrow">ACCOUNT RECOVERY</p><h1>Choose a new password</h1><p className="muted">Set a new password for your company account.</p>{!valid ? <><p className="message error" role="alert">Recovery session unavailable or expired. Request a fresh recovery email.</p><button className="secondary full" onClick={onRequestAgain}>Request a new recovery link</button></> : <form onSubmit={onSubmit} className="form"><label>New password<span className="password-control"><input type={passwordVisible?'text':'password'} value={password} onChange={e=>setPassword(e.target.value)} autoComplete="new-password" minLength={8} required/><button type="button" className="password-toggle" aria-label={passwordVisible?'Hide password':'Show password'} onClick={()=>setPasswordVisible(v=>!v)}>{passwordVisible?<EyeOff size={17}/>:<Eye size={17}/>}</button></span></label><label>Confirm new password<span className="password-control"><input type={confirmationVisible?'text':'password'} value={confirmation} onChange={e=>setConfirmation(e.target.value)} autoComplete="new-password" minLength={8} required/><button type="button" className="password-toggle" aria-label={confirmationVisible?'Hide confirmation':'Show confirmation'} onClick={()=>setConfirmationVisible(v=>!v)}>{confirmationVisible?<EyeOff size={17}/>:<Eye size={17}/>}</button></span></label><p className="tiny muted">At least 8 characters, including uppercase, lowercase, and a number. Both entries must match.</p><button className="primary full" disabled={busy}>{busy?'Updating…':'Update password'}</button></form>}<Message message={message}/></div></main>; }
+function InvitationLinkScreen({supabase}) {
+  const params = new URLSearchParams(window.location.search);
+  const tokenHash = params.get('invite_token') || '';
+  const tokenType = params.get('invite_type') || '';
+  const [session,setSession] = useState(null);
+  const [busy,setBusy] = useState(false);
+  const [error,setError] = useState('');
+  async function verifyInvitation() {
+    if (!tokenHash || !['invite','magiclink'].includes(tokenType)) {
+      setError('This invitation link is incomplete. Ask your administrator to send a new invitation.');
+      return;
+    }
+    setBusy(true); setError('');
+    const {data,error:verifyError} = await supabase.auth.verifyOtp({token_hash:tokenHash,type:tokenType});
+    setBusy(false);
+    if (verifyError || !data?.session?.user) {
+      setError('This invitation link is invalid or has expired. Ask your administrator for a fresh invitation.');
+      return;
+    }
+    window.history.replaceState({},'', '/welcome');
+    setSession(data.session);
+  }
+  if (session) return <InvitationAcceptanceScreen supabase={supabase} session={session}/>;
+  return <main className="login-wrap"><div className="login-card"><div className="brand-mark"><Building2/></div><p className="eyebrow">EMPLOYEE INVITATION</p><h1>Welcome to Office Attendance</h1><p className="muted">Select the button below to verify your company email and continue setting up your account.</p><button className="primary full" disabled={busy} onClick={verifyInvitation}>{busy?'Verifying…':'Verify invitation and continue'}</button><Message message={{type:'error',text:error}}/></div></main>;
+}
 function InvitationAcceptanceScreen({supabase,session}) {
   const [fullName,setFullName]=useState(session.user.user_metadata?.full_name||'');
   const [department,setDepartment]=useState('');
