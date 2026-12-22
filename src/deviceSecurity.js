@@ -8,6 +8,16 @@ const urlFromBytes = (value) => {
 const assertAvailable = () => {
   if (!window.isSecureContext || !navigator.credentials || !window.PublicKeyCredential) throw new Error('This browser does not support secure device verification. Use a supported smartphone browser over HTTPS.');
 };
+export function isSupportedSmartphoneBrowser(nav = navigator) {
+  if (nav.userAgentData?.mobile === true) return true;
+  const ua = nav.userAgent || '';
+  return /iPhone|iPod|Android.*Mobile|Mobile.*Android|Windows Phone/i.test(ua);
+}
+const assertSmartphone = () => {
+  if (!isSupportedSmartphoneBrowser()) {
+    throw new Error('Device registration is limited to smartphones. Open Office Attendance on your personal iPhone or Android phone to register it. Laptop and desktop registration is not supported.');
+  }
+};
 export function getEmployeeDeviceView(devices = []) {
   const active = devices.find((device) => device.status === 'ACTIVE') || null;
   const pending = devices.find((device) => device.status === 'PENDING_APPROVAL') || null;
@@ -55,6 +65,7 @@ function serializeAssertion(credential) {
 }
 export async function registerDevice(supabase, label) {
   assertAvailable();
+  assertSmartphone();
   const { challengeId, options } = await edge(supabase, { operation: 'registration-options' });
   options.challenge = bytesFromUrl(options.challenge);
   options.user.id = bytesFromUrl(options.user.id);
@@ -69,7 +80,52 @@ export async function registerDevice(supabase, label) {
   if (!credential) throw new Error('Device registration was cancelled.');
   return edge(supabase, { operation: 'registration-verify', challengeId, response: serializeRegistration(credential), label });
 }
-export async function verifyPunch(supabase, action, position) {
+const DEVICE_SECURITY_MODE = import.meta.env?.VITE_DEVICE_SECURITY_MODE || 'legacy';
+const VALID_DEVICE_SECURITY_MODES = new Set(['legacy', 'enrollment', 'enforced']);
+
+export function getDeviceSecurityMode() {
+  return DEVICE_SECURITY_MODE;
+}
+
+async function recordLegacyPunch(supabase, action, position, rpcName = 'record_attendance') {
+  const { data, error } = await supabase.rpc(rpcName, {
+    p_action: action,
+    p_lat: position.lat,
+    p_lng: position.lng,
+    p_accuracy_m: position.accuracy,
+    p_captured_at: position.capturedAt,
+  });
+  if (error) throw new Error(error.message || 'Legacy attendance could not be recorded.');
+  return data;
+}
+
+async function shouldUseEnrollmentFallback(supabase) {
+  const { data, error } = await supabase.rpc('device_security_status');
+  if (error || !Array.isArray(data)) {
+    throw new Error('Device enrollment status could not be verified. Attendance was not recorded; refresh or contact the administrator.');
+  }
+  let ownDevices = data;
+  if (data.some((device) => Object.prototype.hasOwnProperty.call(device, 'employee_id'))) {
+    const { data: authData, error: authError } = await supabase.auth.getUser();
+    if (authError || !authData?.user?.id) {
+      throw new Error('Your account could not be verified. Attendance was not recorded; sign in again.');
+    }
+    ownDevices = data.filter((device) => device.employee_id === authData.user.id);
+  }
+  if (ownDevices.some((device) => device.status === 'ACTIVE')) return false;
+  if (ownDevices.some((device) => device.status === 'REJECTED' || device.status === 'REVOKED')) {
+    throw new Error('Your device is rejected or revoked. Contact the administrator to resolve device access before punching attendance.');
+  }
+  if (ownDevices.length === 0 || ownDevices.some((device) => device.status === 'PENDING_APPROVAL')) return true;
+  throw new Error('Your device status is not eligible for attendance. Contact the administrator.');
+}
+
+export async function verifyPunchForMode(supabase, action, position, mode) {
+  if (!VALID_DEVICE_SECURITY_MODES.has(mode)) throw new Error('Device-security rollout mode is invalid. Contact the administrator.');
+  if (mode === 'legacy') return recordLegacyPunch(supabase, action, position);
+  if (mode === 'enrollment' && await shouldUseEnrollmentFallback(supabase)) {
+    return recordLegacyPunch(supabase, action, position, 'record_attendance_enrollment');
+  }
   assertAvailable();
   const { challengeId, options } = await edge(supabase, { operation: 'attendance-options', action });
   options.challenge = bytesFromUrl(options.challenge);
@@ -83,4 +139,8 @@ export async function verifyPunch(supabase, action, position) {
   }
   if (!credential) throw new Error('Device verification was cancelled. No attendance was recorded.');
   return edge(supabase, { operation: 'attendance-verify', challengeId, action, response: serializeAssertion(credential), position });
+}
+
+export async function verifyPunch(supabase, action, position) {
+  return verifyPunchForMode(supabase, action, position, getDeviceSecurityMode());
 }

@@ -7,7 +7,7 @@ import { projectAttendanceRow } from './attendanceRows';
 import { buildAttendanceCsv, createCoalescedRefreshQueue, fetchAttendanceMonth, fetchAttendanceRange, getAttendanceDateRange, getAttendanceRecordStatus, getMonthInTimeZone, getMonthRange, REPORTING_TIME_ZONE, shiftReportMonth } from './attendanceReports';
 import { authProfileReducer, getAuthScreenState, hasActiveAdminProfile, initialAuthProfileState } from './authProfile';
 import { validateNewPassword } from './passwordPolicy';
-import { getEmployeeDeviceView, registerDevice, verifyPunch } from './deviceSecurity';
+import { getDeviceSecurityMode, getEmployeeDeviceView, registerDevice, verifyPunch } from './deviceSecurity';
 import { getScopedFeedback } from './uiFeedback';
 import AttendanceAnalytics from './AttendanceAnalytics';
 const demoPreviewEnabled = import.meta.env.DEV || import.meta.env.MODE === 'staging';
@@ -173,6 +173,8 @@ function App() {
     setEmployees([]);
     setFence(null);
     setView('home');
+    // Invitation metadata can remain in an already-issued JWT after the server clears it.
+    // Only the explicit /welcome route may render onboarding; normal app URLs load the profile.
     if (userId && window.location.pathname !== '/welcome') void loadData(userId);
   }, [session?.user?.id]);
 
@@ -197,7 +199,12 @@ function App() {
   }
 
   useEffect(() => {
-    if (view === 'employees' && isAuthorizedAdmin) void refreshEmployeeDirectory();
+    if (view !== 'employees' || !isAuthorizedAdmin) return undefined;
+    void refreshEmployeeDirectory();
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') void refreshEmployeeDirectory();
+    }, 15000);
+    return () => window.clearInterval(timer);
   }, [view, isAuthorizedAdmin]);
 
   useEffect(() => {
@@ -685,7 +692,7 @@ function App() {
     setBusy(true); setMessage({ type: 'info', text: 'Getting a fresh high-accuracy location…' });
     try {
       const position = await getFreshPosition({ targetAccuracy: Number(fence?.max_accuracy_m ?? 15), timeoutMs: 30000 });
-      setMessage({ type: 'info', text: 'Verify your registered smartphone to continue…' });
+      setMessage({ type: 'info', text: 'Checking attendance authorization…' });
       const data = await verifyPunch(supabase, action, { lat: position.lat, lng: position.lng, accuracy: position.accuracy, capturedAt: position.capturedAt });
       const recordedAt = new Date(data?.recorded_at);
       if (data?.success !== true || data.action !== action || !data.record_id || !Number.isFinite(recordedAt.getTime())) {
@@ -777,11 +784,12 @@ function App() {
     const link = document.createElement('a'); link.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv' })); link.download = `attendance-${reportMonth}${suffix}.csv`; link.click(); URL.revokeObjectURL(link.href);
   }
 
+  if (window.location.pathname === '/welcome') return <InvitationLinkScreen supabase={supabase}/>;
   const authScreen = getAuthScreenState(authProfileState, isConfigured);
   if (authScreen === 'setup') return <SetupNotice />;
   if (authScreen === 'auth-loading') return <main className="center-page" aria-live="polite" aria-busy="true"><div className="spinner"/><p>Checking your secure sign-in session…</p></main>;
   if (authScreen === 'auth-error') return <main className="center-page"><div className="login-card"><div className="brand-mark"><Building2 /></div><h1>Sign-in check failed</h1><p className="muted">{authProfileState.authError}</p><button className="primary" onClick={retryAuthInitialization}>Try again</button></div></main>;
-  if (window.location.pathname === '/welcome' && session?.user?.id) return <InvitationAcceptanceScreen supabase={supabase} session={session}/>;
+  if (session?.user?.id && window.location.pathname === '/welcome') return <InvitationAcceptanceScreen supabase={supabase} session={session}/>;
   if (authPage === 'reset-password') return <PasswordRecoveryScreen valid={resetSessionValid && Boolean(session?.user?.id)} busy={busy} password={resetPassword} confirmation={resetConfirmation} setPassword={setResetPassword} setConfirmation={setResetConfirmation} passwordVisible={resetPasswordVisible} setPasswordVisible={setResetPasswordVisible} confirmationVisible={resetConfirmationVisible} setConfirmationVisible={setResetConfirmationVisible} onSubmit={saveNewPassword} onRequestAgain={() => {setAuthPage('forgot-password'); setResetSessionValid(false); setMessage({type:'',text:''});}} message={message}/>;
   if (authScreen === 'sign-in') return <main className="login-wrap"><div className="login-card"><div className="brand-mark"><Building2 /></div><p className="eyebrow">PRIVATE TEAM PORTAL</p><h1>{authPage === 'forgot-password' ? 'Reset your password' : authPage === 'reset-password' ? 'Choose a new password' : 'Office Attendance'}</h1><p className="muted">{authPage === 'forgot-password' ? 'Enter your company email to receive recovery instructions.' : authPage === 'reset-password' ? 'Set a new password for your company account.' : 'Sign in with your company account to record attendance.'}</p>{authPage === 'sign-in' && <form onSubmit={signIn} className="form"><label>Email<input type="email" value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="username" required /></label><label>Password<span className="password-control"><input type={passwordVisible ? 'text' : 'password'} value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" required /><button type="button" className="password-toggle" aria-label={passwordVisible ? 'Hide password' : 'Show password'} onClick={() => setPasswordVisible(v => !v)}>{passwordVisible ? <EyeOff size={17}/> : <Eye size={17}/>}</button></span></label><button className="primary full" disabled={busy}>{busy ? 'Signing in…' : 'Sign in'}</button><button type="button" className="text-button" onClick={() => { setAuthPage('forgot-password'); setMessage({type:'',text:''}); }}>Forgot password?</button></form>}{authPage === 'forgot-password' && <form onSubmit={requestPasswordReset} className="form"><label>Company email<input type="email" value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="email" required /></label><button className="primary full" disabled={busy}>{busy ? 'Sending…' : 'Send recovery email'}</button><button type="button" className="text-button" onClick={() => {setAuthPage('sign-in'); setMessage({type:'',text:''});}}>Back to sign in</button></form>}{authPage === 'reset-password' && <form onSubmit={saveNewPassword} className="form">{!resetSessionValid ? <p className="message error" role="alert">Recovery session unavailable or expired. Request a fresh recovery email.</p> : <><label>New password<input type="password" value={resetPassword} onChange={(e) => setResetPassword(e.target.value)} autoComplete="new-password" minLength={8} required /></label><label>Confirm new password<input type="password" value={resetConfirmation} onChange={(e) => setResetConfirmation(e.target.value)} autoComplete="new-password" minLength={8} required /></label><p className="tiny muted">Use at least 8 characters. Both entries must match.</p><button className="primary full" disabled={busy}>{busy ? 'Updating…' : 'Update password'}</button></>}<button type="button" className="text-button" onClick={() => {setAuthPage('forgot-password'); setResetSessionValid(false); setMessage({type:'',text:''});}}>Request a new recovery link</button></form>}<Message message={message} /></div></main>;
   if (authScreen === 'profile-loading') return <main className="center-page" aria-live="polite" aria-busy="true"><div className="spinner"/><p>Loading your attendance profile…</p></main>;
@@ -802,7 +810,7 @@ function App() {
         <section className="stats-grid"><Stat icon={<CalendarDays/>} label="Sessions in selected period" value={dashboardVisibleRows.length}/><Stat icon={<Activity/>} label="Open session" value={myOpen ? 'Open' : 'None'} good={!!myOpen}/><Stat icon={<LogIn/>} label="Punch-in events" value={dashboardVisibleRows.length}/><Stat icon={<LogOut/>} label="Punch-out events" value={dashboardVisibleRows.filter(row=>row.punch_out_at).length}/><Stat icon={<Clock3/>} label="Latest punch in" value={dashboardVisibleRows[0]?.punch_in_at ? new Intl.DateTimeFormat('en-IN',{timeZone:REPORTING_TIME_ZONE,hour:'2-digit',minute:'2-digit'}).format(new Date(dashboardVisibleRows[0].punch_in_at)) : '—'}/><Stat icon={<Clock3/>} label="Latest punch out" value={latestPunchOut ? new Intl.DateTimeFormat('en-IN',{timeZone:REPORTING_TIME_ZONE,hour:'2-digit',minute:'2-digit'}).format(new Date(latestPunchOut)) : '—'}/></section>
         <ActivityChart sessions={dashboardVisibleRows} range={dashboardRange} title="My recorded sessions in the selected period"/>
         <DashboardAttendancePanel admin={false} employees={employees} rows={dashboardVisibleRows} loading={dashboardLoading} error={dashboardError} period={dashboardPeriod} setPeriod={setDashboardPeriod} startDate={dashboardStartDate} setStartDate={setDashboardStartDate} endDate={dashboardEndDate} setEndDate={setDashboardEndDate} employeeFilter={dashboardEmployeeFilter} setEmployeeFilter={setDashboardEmployeeFilter} departmentFilter={dashboardDepartmentFilter} setDepartmentFilter={setDashboardDepartmentFilter}/>
-        <section className="punch-card"><div><p className="eyebrow">ATTENDANCE ACTION</p><h2>{myOpen ? 'You are currently checked in' : 'Ready to start your day?'}</h2><p className="muted">Your location is checked against the office boundary before the server records a punch.</p><div className="security-line"><ShieldCheck size={16}/> Fresh GPS reading · Accuracy threshold ±{fence?.max_accuracy_m ?? 15} m · No background tracking</div></div><div className="punch-actions"><button className="primary" disabled={busy || !fence || !!myOpen} onClick={() => punch('punch_in')}><LogIn size={18}/>{busy ? 'Please wait…' : 'Punch in'}</button><button className="secondary" disabled={busy || !fence || !myOpen} onClick={() => punch('punch_out')}><LogOut size={18}/>Punch out</button></div></section>
+        <section className="punch-card"><div><p className="eyebrow">ATTENDANCE ACTION</p><h2>{myOpen ? 'You are currently checked in' : 'Ready to start your day?'}</h2><p className="muted">Your location is checked against the office boundary before the server records a punch.</p><div className="security-line"><ShieldCheck size={16}/> Fresh GPS reading · Accuracy threshold ±{fence?.max_accuracy_m ?? 15} m · No background tracking</div></div><div className="punch-actions"><button type="button" className="primary" disabled={busy || !fence || !!myOpen} onClick={() => punch('punch_in')}><LogIn size={18}/>{busy ? 'Please wait…' : 'Punch in'}</button><button type="button" className="secondary" disabled={busy || !fence || !myOpen} onClick={() => punch('punch_out')}><LogOut size={18}/>Punch out</button></div></section>
         <section className="panel"><div className="panel-heading"><div><h2>Recent attendance</h2><p className="muted">Your latest recorded sessions</p></div></div><AttendanceTable rows={sessions.filter((r) => r.employee_id === profile.id).slice(0, 10)} employees={employees} admin={false}/></section>
       </>}
         {view === 'boundary' && isAuthorizedAdmin && <><div className="page-heading"><div><p className="eyebrow">ADMIN SETTINGS</p><h1>Office boundary</h1><p className="muted">Click the map to add polygon corners around the office building.</p></div></div><Message message={getScopedFeedback(message, view)}/>{fence && <div className="notice info"><MapPin size={18}/><div><strong>Saved boundary: {fence.office_name}</strong><p>Last saved {fence.updated_at ? new Date(fence.updated_at).toLocaleString() : 'previously'} · GPS accuracy limit ±{fence.max_accuracy_m} m. The dashed green outline on the map is the currently saved boundary.</p></div></div>}<section className="panel boundary-panel"><div className="form-grid"><label>Office name<input value={officeName} onChange={(e) => setOfficeName(e.target.value)}/></label><label>Maximum GPS accuracy (metres)<select value={accuracy} onChange={e => setAccuracy(e.target.value)}><option value="10">10 metres (strict)</option><option value="15">15 metres (recommended start)</option><option value="20">20 metres</option><option value="30">30 metres</option></select></label></div><div className="map-instructions"><MapPin size={17}/><span>Click at least 3 corners in order to draw a new blue draft. The dashed green outline shows the saved boundary. The app closes the new polygon automatically. Avoid drawing across public areas.</span></div><Suspense fallback={<div className="map" aria-busy="true" />}><BoundaryMap editable geojson={fence?.boundary_geojson || null} onChange={setDraftPoints} resetSignal={mapResetSignal}/></Suspense><div className="map-footer"><span>{draftPoints.length} boundary points selected</span><div><button className="secondary" onClick={() => { setDraftPoints([]); setMapResetSignal(v => v + 1); }}>Clear points</button><button className="primary" disabled={busy || draftPoints.length < 3} onClick={saveBoundary}>Save office boundary</button></div></div><p className="tiny muted">Map imagery © Esri and its imagery providers; street-map data © OpenStreetMap contributors. Use Satellite mode and Locate me to find the building, then draw its permitted perimeter.</p></section></>}
@@ -830,6 +838,31 @@ function App() {
 
 function SetupNotice() { return <main className="center-page"><div className="login-card"><div className="brand-mark"><Building2/></div><p className="eyebrow">ONE-TIME SETUP</p><h1>Connect your Supabase project</h1><p className="muted">Copy <code>.env.example</code> to <code>.env</code> and add your Supabase project URL and publishable/anon key. Then restart the development server.</p><div className="notice info">The browser key is intended to be public. Never put a Supabase secret/service-role key in this app.</div></div></main>; }
 function PasswordRecoveryScreen({valid,busy,password,confirmation,setPassword,setConfirmation,passwordVisible,setPasswordVisible,confirmationVisible,setConfirmationVisible,onSubmit,onRequestAgain,message}) { return <main className="login-wrap"><div className="login-card"><div className="brand-mark"><Building2/></div><p className="eyebrow">ACCOUNT RECOVERY</p><h1>Choose a new password</h1><p className="muted">Set a new password for your company account.</p>{!valid ? <><p className="message error" role="alert">Recovery session unavailable or expired. Request a fresh recovery email.</p><button className="secondary full" onClick={onRequestAgain}>Request a new recovery link</button></> : <form onSubmit={onSubmit} className="form"><label>New password<span className="password-control"><input type={passwordVisible?'text':'password'} value={password} onChange={e=>setPassword(e.target.value)} autoComplete="new-password" minLength={8} required/><button type="button" className="password-toggle" aria-label={passwordVisible?'Hide password':'Show password'} onClick={()=>setPasswordVisible(v=>!v)}>{passwordVisible?<EyeOff size={17}/>:<Eye size={17}/>}</button></span></label><label>Confirm new password<span className="password-control"><input type={confirmationVisible?'text':'password'} value={confirmation} onChange={e=>setConfirmation(e.target.value)} autoComplete="new-password" minLength={8} required/><button type="button" className="password-toggle" aria-label={confirmationVisible?'Hide confirmation':'Show confirmation'} onClick={()=>setConfirmationVisible(v=>!v)}>{confirmationVisible?<EyeOff size={17}/>:<Eye size={17}/>}</button></span></label><p className="tiny muted">At least 8 characters, including uppercase, lowercase, and a number. Both entries must match.</p><button className="primary full" disabled={busy}>{busy?'Updating…':'Update password'}</button></form>}<Message message={message}/></div></main>; }
+function InvitationLinkScreen({supabase}) {
+  const params = new URLSearchParams(window.location.search);
+  const tokenHash = params.get('invite_token') || '';
+  const tokenType = params.get('invite_type') || '';
+  const [session,setSession] = useState(null);
+  const [busy,setBusy] = useState(false);
+  const [error,setError] = useState('');
+  async function verifyInvitation() {
+    if (!tokenHash || !['invite','magiclink'].includes(tokenType)) {
+      setError('This invitation link is incomplete. Ask your administrator to send a new invitation.');
+      return;
+    }
+    setBusy(true); setError('');
+    const {data,error:verifyError} = await supabase.auth.verifyOtp({token_hash:tokenHash,type:tokenType});
+    setBusy(false);
+    if (verifyError || !data?.session?.user) {
+      setError('This invitation link is invalid or has expired. Ask your administrator for a fresh invitation.');
+      return;
+    }
+    window.history.replaceState({},'', '/welcome');
+    setSession(data.session);
+  }
+  if (session) return <InvitationAcceptanceScreen supabase={supabase} session={session}/>;
+  return <main className="login-wrap"><div className="login-card"><div className="brand-mark"><Building2/></div><p className="eyebrow">EMPLOYEE INVITATION</p><h1>Welcome to Office Attendance</h1><p className="muted">Select the button below to verify your company email and continue setting up your account.</p><button className="primary full" disabled={busy} onClick={verifyInvitation}>{busy?'Verifying…':'Verify invitation and continue'}</button><Message message={{type:'error',text:error}}/></div></main>;
+}
 function InvitationAcceptanceScreen({supabase,session}) {
   const [fullName,setFullName]=useState(session.user.user_metadata?.full_name||'');
   const [department,setDepartment]=useState('');
@@ -838,6 +871,7 @@ function InvitationAcceptanceScreen({supabase,session}) {
   const [busy,setBusy]=useState(false);
   const [message,setMessage]=useState({type:'',text:''});
   const [visible,setVisible]=useState(false);
+  const [completed,setCompleted]=useState(false);
   async function accept(event){
     event.preventDefault();
     const passwordError=validateNewPassword(password,confirmation);
@@ -845,12 +879,25 @@ function InvitationAcceptanceScreen({supabase,session}) {
     if(!fullName.trim()||fullName.trim().length>120||department.trim().length>120){setMessage({type:'error',text:'Check your name and department (maximum 120 characters).'});return;}
     setBusy(true);setMessage({type:'',text:''});
     const {error:authError}=await supabase.auth.updateUser({password});
-    if(authError){setBusy(false);setMessage({type:'error',text:'Your password could not be set. Open a fresh invitation link and try again.'});return;}
+    if(authError){
+      setBusy(false);
+      setMessage({type:'error',text:'Your invitation session is no longer valid or the password could not be updated. If this invitation was already accepted, return to sign in. Otherwise ask your administrator for a fresh invitation.'});
+      return;
+    }
     const {data,error}=await supabase.functions.invoke('employee-admin',{body:{action:'accept',full_name:fullName.trim(),department:department.trim()}});
     setBusy(false);
-    if(error||data?.error){setMessage({type:'error',text:data?.error||'Invitation could not be accepted. Contact your administrator.'});return;}
-    window.history.replaceState({},'','/');window.location.reload();
+    if(error||data?.error){
+      setMessage({type:'error',text:data?.error||'Invitation could not be accepted. If your account is already active, return to sign in; otherwise contact your administrator.'});
+      return;
+    }
+    setPassword('');setConfirmation('');setCompleted(true);
   }
+  async function continueToSignIn(){
+    setBusy(true);
+    await supabase.auth.signOut({scope:'local'});
+    window.location.replace('/');
+  }
+  if(completed) return <main className="center-page"><div className="login-card"><div className="brand-mark"><CheckCircle2/></div><p className="eyebrow">INVITATION ACCEPTED</p><h1>Your account is ready</h1><p className="muted">Your employee profile has been created and your password has been set. Sign in with your company email and the password you just created.</p><button className="primary full" disabled={busy} onClick={continueToSignIn}>{busy?'Signing out…':'Continue to sign in'}</button></div></main>;
   return <main className="login-wrap"><div className="login-card"><div className="brand-mark"><Building2/></div><p className="eyebrow">EMPLOYEE ONBOARDING</p><h1>Welcome to Office Attendance</h1><p className="muted">Verify your company email, complete your profile, and set your own password. Device enrollment follows after sign-in.</p><form className="form" onSubmit={accept}><label>Company email<input type="email" value={session.user.email||''} readOnly/></label><label>Full name<input value={fullName} maxLength={120} onChange={event=>setFullName(event.target.value)} required/></label><label>Department<input value={department} maxLength={120} onChange={event=>setDepartment(event.target.value)}/></label><label>New password<span className="password-control"><input type={visible?'text':'password'} autoComplete="new-password" minLength={8} value={password} onChange={event=>setPassword(event.target.value)} required/><button type="button" className="password-toggle" aria-label={visible?'Hide password':'Show password'} onClick={()=>setVisible(v=>!v)}>{visible?<EyeOff size={17}/>:<Eye size={17}/>}</button></span></label><label>Confirm password<input type="password" autoComplete="new-password" minLength={8} value={confirmation} onChange={event=>setConfirmation(event.target.value)} required/></label><p className="tiny muted">At least 8 characters, including uppercase, lowercase, and a number.</p><button className="primary full" disabled={busy}>{busy?'Setting up account…':'Accept invitation'}</button></form><Message message={message}/></div></main>;
 }
 function mergeAttendanceRows(current, incoming, limit) {
@@ -870,14 +917,30 @@ function DeviceSecurityPanel({ supabase, admin, userId }) {
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState('');
-  const refresh = async () => {
-    setLoading(true);
-    const { data, error } = await supabase.rpc('device_security_status');
-    if (error) setNotice(error.message || 'Device security status is unavailable.');
-    else { setDevices(data || []); setNotice(''); }
-    setLoading(false);
+  const refreshInFlight = useRef(false);
+  const refresh = async ({ silent = false } = {}) => {
+    if (refreshInFlight.current) return;
+    refreshInFlight.current = true;
+    if (!silent) setLoading(true);
+    try {
+      const { data, error } = await supabase.rpc('device_security_status');
+      if (error) setNotice(error.message || 'Device security status is unavailable.');
+      else { setDevices(data || []); setNotice(''); }
+    } catch {
+      setNotice('Device security status is temporarily unavailable.');
+    } finally {
+      refreshInFlight.current = false;
+      if (!silent) setLoading(false);
+    }
   };
-  useEffect(() => { void refresh(); }, [userId, admin]);
+  useEffect(() => {
+    let active = true;
+    void refresh();
+    const timer = window.setInterval(() => {
+      if (active && document.visibilityState === 'visible') void refresh({ silent: true });
+    }, 10000);
+    return () => { active = false; window.clearInterval(timer); };
+  }, [userId, admin]);
   const act = async (device, action) => {
     let reason = '';
     if (action !== 'approve') { reason = window.prompt(action === 'reject' ? 'Reason for rejecting this request:' : 'Reason for revoking this device:') || ''; if (!reason.trim()) return; }
@@ -892,12 +955,22 @@ function DeviceSecurityPanel({ supabase, admin, userId }) {
     setBusy(false); await refresh();
   };
   const ownDeviceView = getEmployeeDeviceView(devices.filter(device => device.employee_id === userId));
-  if (admin) return <section className="panel device-panel"><div className="panel-heading"><div><h2>Device management</h2><p className="muted">Only approved, device-bound credentials can authorize attendance.</p><span className="tiny muted">Your admin device: {ownDeviceView.status}</span></div><div className="device-actions"><button className="primary" disabled={busy || loading || !!ownDeviceView.pending} onClick={async () => { setBusy(true); setNotice('Follow your phone verification prompt…'); try { await registerDevice(supabase, 'Administrator smartphone'); const {data:notification,error:notificationError}=await supabase.functions.invoke('employee-admin',{body:{action:'notify-admins',event_type:'device_enrollment_pending'}}); setNotice(notificationError||notification?.notified===false?'Admin device registration submitted; notification email was not delivered.':'Admin device registration submitted. Attendance remains locked until approval.'); await refresh(); } catch(e) { setNotice(e.message || 'Admin device registration failed.'); } finally { setBusy(false); } }}>{busy?'Waiting for phone…':ownDeviceView.pending?'Registration pending approval':ownDeviceView.active?'Request device replacement':'Register admin device'}</button><button className="secondary" onClick={() => void refresh()} disabled={loading}>Refresh</button></div></div>
+  const rolloutMode = getDeviceSecurityMode();
+  if (admin) return <section className="panel device-panel"><div className="panel-heading"><div><h2>Device management</h2><p className="muted">{rolloutMode === 'enrollment' ? 'During enrollment, employees without an approved device can continue using GPS/geofence attendance until enforcement begins.' : 'Only approved, device-bound credentials can authorize attendance.'}</p><span className="tiny muted">Your admin device: {ownDeviceView.status}</span></div><div className="device-actions"><button className="primary" disabled={busy || loading || !!ownDeviceView.pending} onClick={async () => { setBusy(true); setNotice('Follow your phone verification prompt…'); try { await registerDevice(supabase, 'Administrator smartphone'); const {data:notification,error:notificationError}=await supabase.functions.invoke('employee-admin',{body:{action:'notify-admins',event_type:'device_enrollment_pending'}}); setNotice(notificationError||notification?.notified===false?'Admin device registration submitted; notification email was not delivered.':'Admin device registration submitted. Attendance remains locked until approval.'); await refresh(); } catch(e) { setNotice(e.message || 'Admin device registration failed.'); } finally { setBusy(false); } }}>{busy?'Waiting for phone…':ownDeviceView.pending?'Registration pending approval':ownDeviceView.active?'Request device replacement':'Register admin device'}</button><button className="secondary" onClick={() => void refresh()} disabled={loading}>Refresh</button></div></div>
     {notice && <p className="tiny muted">{notice}</p>}{loading ? <p className="muted">Loading device requests…</p> : !devices.length ? <div className="empty"><ShieldCheck/><strong>No registered devices</strong><span>Employee enrollment requests will appear here.</span></div> : <div className="device-list">{devices.map(d => <article className="device-row" key={d.id}><div><strong>{d.employee_name} · {d.device_label}</strong><span>{d.status.replaceAll('_',' ')} · Requested {new Date(d.created_at).toLocaleString()}</span>{d.approved_at && <span>Approved {new Date(d.approved_at).toLocaleString()} by {d.approver_name || 'administrator'}</span>}{d.rejected_at && <span>Rejected {new Date(d.rejected_at).toLocaleString()} by {d.rejector_name || 'administrator'}</span>}{d.revoked_at && <span>Revoked {new Date(d.revoked_at).toLocaleString()} by {d.revoker_name || 'administrator'}</span>}{d.rejection_reason && <span>Rejection: {d.rejection_reason}</span>}{d.revocation_reason && <span>Revocation: {d.revocation_reason}</span>}</div><div className="device-actions">{d.status === 'PENDING_APPROVAL' && <><button className="primary" disabled={busy} onClick={() => void act(d,'approve')}>Approve</button><button className="secondary" disabled={busy} onClick={() => void act(d,'reject')}>Reject</button></>}{d.status === 'ACTIVE' && <button className="secondary" disabled={busy} onClick={() => void act(d,'revoke')}>Emergency revoke</button>}</div></article>)}</div>}
   </section>;
   const deviceView = getEmployeeDeviceView(devices);
   const { active, pending, latest: own, status } = deviceView;
-  return <section className="panel device-panel"><div className="panel-heading"><div><h2>Device security</h2><p className="muted">A verified smartphone is required for every punch. Local biometrics or screen-lock verification is handled by your phone; biometric data is never sent to the app.</p></div><ShieldCheck size={21}/></div>
+  const enrollmentMode = rolloutMode === 'enrollment';
+  const hasRejectedOrRevoked = devices.some(device => device.status === 'REJECTED' || device.status === 'REVOKED');
+  const enrollmentFallbackAllowed = enrollmentMode && !active && !hasRejectedOrRevoked && (!own || pending);
+  const enrollmentBlocked = enrollmentMode && !active && (hasRejectedOrRevoked || (own && !pending));
+  const deviceDescription = enrollmentFallbackAllowed
+    ? 'Enrollment is in progress. You can continue punching with GPS/geofence verification while your first device is registered and awaiting approval. Once approved, punches require that device.'
+    : enrollmentBlocked
+      ? 'Your device is rejected or revoked. Attendance is blocked until an administrator resolves your device access.'
+      : 'A verified smartphone is required for every punch. Local biometrics or screen-lock verification is handled by your phone; biometric data is never sent to the app.';
+  return <section className="panel device-panel"><div className="panel-heading"><div><h2>Device security</h2><p className="muted">{deviceDescription}</p></div><ShieldCheck size={21}/></div>
     <div className="device-status"><strong>{status}</strong>{deviceView.detail && <span>{deviceView.detail}</span>}</div>
     {notice && <p className="tiny muted">{notice}</p>}
     {typeof window !== 'undefined' && (!window.isSecureContext || !window.PublicKeyCredential) && <div className="notice warning">This browser or connection does not support secure device verification. Use a supported smartphone browser over HTTPS.</div>}

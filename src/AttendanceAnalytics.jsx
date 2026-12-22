@@ -200,7 +200,7 @@ export default function AttendanceAnalytics({ supabase, profile, employees: init
   const isAdmin = profile?.role === 'admin';
   const isEmployee = profile?.role === 'employee';
   const scopedPeople = useMemo(() => isAdmin ? people.filter(p => p.role === 'employee') : [profile], [isAdmin, people, profile]);
-  const activePeople = useMemo(() => scopedPeople.filter(p => p.is_active !== false && (!['admin-overview','weekly-hours','monthly-hours'].includes(page) || departmentFilter === 'all' || p.department === departmentFilter)), [scopedPeople, departmentFilter, page]);
+  const activePeople = useMemo(() => scopedPeople.filter(p => p.is_active !== false && (!['admin-overview','weekly-hours','monthly-hours'].includes(page) || departmentFilter === 'all' || p.department === departmentFilter) && (page !== 'admin-overview' || employeeFilter === 'all' || p.id === employeeFilter)), [scopedPeople, departmentFilter, employeeFilter, page]);
   const range = useMemo(() => {
     if (page === 'weekly-hours') return { start: weekStart, end: addDays(weekStart, 4) };
     if (page === 'monthly-hours') {
@@ -396,7 +396,7 @@ export default function AttendanceAnalytics({ supabase, profile, employees: init
 
     if (page === 'my-log') return <div className="attendance-analytics">{header('EMPLOYEE WORKSPACE', 'My Log', 'Your attendance history. Only your records are visible.')}{logTable}</div>;
 
-  const overviewControls = <><WeekNavigation value={weekStart} onChange={setWeekStart}/><label className="analytics-inline-filter">Department<select value={departmentFilter} onChange={e=>setDepartmentFilter(e.target.value)}><option value="all">All departments</option>{departments.map(d=><option key={d}>{d}</option>)}</select></label><button className="analytics-primary-button" onClick={exportLog}><Download size={15}/>Export</button><ToggleCustomize visible={visible} setVisible={setVisible}/></>;
+  const overviewControls = <><WeekNavigation value={weekStart} onChange={setWeekStart}/><label className="analytics-inline-filter">Employee<select aria-label="Filter overview by employee" value={employeeFilter} onChange={e=>setEmployeeFilter(e.target.value)}><option value="all">All employees</option>{scopedPeople.map(person=><option key={person.id} value={person.id}>{person.full_name}{person.is_active ? '' : ' (inactive)'}</option>)}</select></label><label className="analytics-inline-filter">Department<select value={departmentFilter} onChange={e=>setDepartmentFilter(e.target.value)}><option value="all">All departments</option>{departments.map(d=><option key={d}>{d}</option>)}</select></label><button className="analytics-primary-button" onClick={exportLog}><Download size={15}/>Export</button><ToggleCustomize visible={visible} setVisible={setVisible}/></>;
   return <div className="attendance-analytics">
     {header('ADMIN WORKSPACE / OVERVIEW', 'Attendance overview', 'Company-wide attendance, exceptions and trends for the selected week.', overviewControls)}
     {error&&<p className="analytics-error">{error}</p>}

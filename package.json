@@ -9,7 +9,8 @@
     "build:staging": "node scripts/assert-staging-target.js && vite build --mode staging",
     "build:production": "node scripts/assert-production-target.js && vite build --mode production",
     "preview": "vite preview --host 0.0.0.0",
-    "test": "node --test"
+    "test": "node --test",
+    "build:rehearsal": "node scripts/assert-rehearsal-target.js && vite build --mode rehearsal"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.57.0",

@@ -205,8 +205,8 @@ Deno.serve(async (req) => {
     if (req.method !== 'POST' || !origin || new URL(origin).origin !== origin) return response({ error: 'Invalid application configuration.' }, 503);
     if (req.headers.get('origin') !== origin) return response({ error: 'Request origin is not allowed.' }, 403);
     const url = Deno.env.get('SUPABASE_URL');
-    const anonKey = Deno.env.get('SUPABASE_ANON_KEY');
-    const serviceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
+    const anonKey = Deno.env.get('APP_ANON_KEY');
+    const serviceKey = Deno.env.get('APP_SERVICE_ROLE_KEY');
     if (!url || !anonKey || !serviceKey || !profilePool) return response({ error: 'Employee administration is not configured.' }, 503);
     const token = req.headers.get('authorization')?.replace(/^Bearer\s+/i, '');
     if (!token) return response({ error: 'Sign in again to continue.' }, 401);
@@ -303,6 +303,11 @@ Deno.serve(async (req) => {
       const { error: acceptanceError } = await profileApi('accept_invitation', user.id,
         { targetId: user.id, invitationId: invite.id, fullName, department });
       if (acceptanceError) return response({ error: 'Your invitation could not be accepted. Ask an administrator to reconcile it.' }, 409);
+      // Remove the onboarding marker after the profile is activated so a
+      // subsequent app load cannot route this employee back into onboarding.
+      const cleanedMetadata = { ...(user.user_metadata || {}) };
+      delete cleanedMetadata.invitation_id;
+      await admin.auth.admin.updateUserById(user.id, { user_metadata: cleanedMetadata });
       const notified = await sendAdminNotification(admin, user.id, 'invitation_accepted', fullName);
       await admin.from('employee_admin_audit').insert({ actor_profile_id: user.id, target_profile_id: user.id, invitation_id: invite.id,
         event_type: notified ? 'notification_sent' : 'notification_not_configured_or_failed', event_data: { notification_type: 'invitation_accepted' } });
@@ -347,8 +352,8 @@ Deno.serve(async (req) => {
         }).select('*').single();
         if (error) return response({ error: 'An invitation request for this email already exists or could not be created.' }, 409);
         invite = data;
-      } else if (action === 'invite' && invite.invitation_status === 'pending') {
-        return response({ error: 'An invitation is already pending. Use resend after the rate limit.' }, 409);
+      } else if (action === 'invite' && invite.invitation_status === 'pending' && !invite.auth_user_id) {
+        return response({ error: 'This invitation is still being reconciled. Refresh the directory and retry shortly.' }, 409);
       } else if (action === 'invite' && invite.invitation_status === 'failed') {
         const { error } = await admin.from('employee_invitations').update({
           invitation_status: 'inviting', full_name: fullName, department, updated_at: new Date().toISOString(),
@@ -358,33 +363,48 @@ Deno.serve(async (req) => {
       }
 
       let authUserId = invite.auth_user_id as string | null;
-      if (action === 'resend' && authUserId) {
+      const resendExistingInvitation = action === 'resend' || (action === 'invite' && invite?.invitation_status === 'pending' && !!authUserId);
+      if (resendExistingInvitation && authUserId) {
         const { data: authUserResult, error: getUserError } = await admin.auth.admin.getUserById(authUserId);
-        if (getUserError || !authUserResult.user || authUserResult.user.email_confirmed_at) {
-          return response({ error: 'This invitation cannot be resent. Refresh the employee directory and reconcile the account.' }, 409);
+        if (getUserError || !authUserResult.user || authUserResult.user.email?.toLowerCase() !== email) {
+          return response({ error: 'The existing invitation account could not be verified. Reconcile the account before resending.' }, 409);
         }
-        // Invited users must receive an invite link, not a signup resend link.
-        // Supabase's resend endpoint only supports signup/email-change flows.
+        // A confirmed-but-unaccepted account must use a fresh magic link:
+        // Supabase will not issue another invite link to an already-confirmed user.
+        // Unconfirmed accounts receive an invite link, with magic-link fallback.
         const linkOptions = {
           redirectTo: appUrl('/welcome'),
           data: { invitation_id: invite.id, full_name: fullName },
         };
-        // Some Auth deployments reject a second invite link for an existing
-        // unconfirmed Auth user. Try invite first, then a magic link for that
-        // same existing account; both are delivered through the configured SMTP.
-        let { data: generated, error: linkError } = await admin.auth.admin.generateLink({
-          type: 'invite', email, options: linkOptions,
-        });
-        if (linkError || !generated?.properties?.action_link) {
-          const fallback = await admin.auth.admin.generateLink({
+        let generated;
+        let linkError;
+        if (authUserResult.user.email_confirmed_at) {
+          const fresh = await admin.auth.admin.generateLink({
             type: 'magiclink', email, options: linkOptions,
           });
-          generated = fallback.data;
-          linkError = fallback.error;
+          generated = fresh.data;
+          linkError = fresh.error;
+        } else {
+          const fresh = await admin.auth.admin.generateLink({
+            type: 'invite', email, options: linkOptions,
+          });
+          generated = fresh.data;
+          linkError = fresh.error;
+          if (linkError || !generated?.properties?.action_link) {
+            const fallback = await admin.auth.admin.generateLink({
+              type: 'magiclink', email, options: linkOptions,
+            });
+            generated = fallback.data;
+            linkError = fallback.error;
+          }
         }
-        const actionLink = generated?.properties?.action_link;
-        if (linkError || !actionLink) return response({ error: 'A fresh invitation link could not be generated. Please retry or reconcile this invitation.' }, 502);
-        const delivered = await sendInvitationEmail(email, fullName, actionLink);
+        const hashedToken = generated?.properties?.hashed_token;
+        const linkType = authUserResult.user.email_confirmed_at ? 'magiclink' : 'invite';
+        if (linkError || !hashedToken) return response({ error: 'A fresh invitation token could not be generated. Please retry or reconcile this invitation.' }, 502);
+        const actionLink = new URL('/welcome', origin);
+        actionLink.searchParams.set('invite_token', hashedToken);
+        actionLink.searchParams.set('invite_type', linkType);
+        const delivered = await sendInvitationEmail(email, fullName, actionLink.toString());
         if (!delivered) return response({ error: 'The invitation link was generated but email delivery failed. Check the attendance SMTP configuration.' }, 503);
       } else if (!authUserId) {
         const { data: users, error: usersError } = await admin.auth.admin.listUsers({ page: 1, perPage: 1000 });
@@ -393,16 +413,23 @@ Deno.serve(async (req) => {
           && candidate.user_metadata?.invitation_id === invite.id && candidate.invited_at && !candidate.email_confirmed_at);
         if (taggedUser) authUserId = taggedUser.id;
         else {
-          const { data, error } = await admin.auth.admin.inviteUserByEmail(email, {
-            data: { invitation_id: invite.id, full_name: fullName },
-            redirectTo: appUrl('/welcome'),
+          const fresh = await admin.auth.admin.generateLink({
+            type: 'invite', email,
+            options: { redirectTo: appUrl('/welcome'), data: { invitation_id: invite.id, full_name: fullName } },
           });
-          if (error || !data.user) {
+          const hashedToken = fresh.data?.properties?.hashed_token;
+          const invitedUser = fresh.data?.user;
+          if (fresh.error || !hashedToken || !invitedUser) {
             await admin.from('employee_invitations').update({ invitation_status: 'failed', updated_at: new Date().toISOString() }).eq('id', invite.id);
-            await admin.from('employee_admin_audit').insert({ actor_profile_id: user.id, invitation_id: invite.id, event_type: 'invitation_failed', reason: 'Auth invitation could not be sent' });
-            return response({ error: 'The invitation could not be sent. Retry from the directory or reconcile the existing Auth account.' }, 502);
+            await admin.from('employee_admin_audit').insert({ actor_profile_id: user.id, invitation_id: invite.id, event_type: 'invitation_failed', reason: 'Auth invitation token could not be generated' });
+            return response({ error: 'The invitation could not be generated. Retry from the directory or reconcile the existing Auth account.' }, 502);
           }
-          authUserId = data.user.id;
+          authUserId = invitedUser.id;
+          const actionLink = new URL('/welcome', origin);
+          actionLink.searchParams.set('invite_token', hashedToken);
+          actionLink.searchParams.set('invite_type', 'invite');
+          const delivered = await sendInvitationEmail(email, fullName, actionLink.toString());
+          if (!delivered) return response({ error: 'The invitation token was generated but email delivery failed. Check the attendance SMTP configuration.' }, 503);
         }
         const { error: linkError } = await admin.from('employee_invitations').update({
           auth_user_id: authUserId, invitation_status: 'inviting', updated_at: new Date().toISOString(),
@@ -424,12 +451,12 @@ Deno.serve(async (req) => {
       if (stateError) return response({ error: 'Invitation was sent but status reconciliation is required.' }, 500);
       await admin.from('employee_admin_audit').insert({
         actor_profile_id: user.id, target_profile_id: authUserId, invitation_id: invite.id,
-        event_type: action === 'resend' ? 'invitation_resent' : 'invitation_created',
+        event_type: resendExistingInvitation ? 'invitation_resent' : 'invitation_created',
       });
       const notified = await sendAdminNotification(admin,user.id,'employee_invited',invite.full_name as string);
       await admin.from('employee_admin_audit').insert({ actor_profile_id:user.id,target_profile_id:authUserId,invitation_id:invite.id,
         event_type:notified?'notification_sent':'notification_not_configured_or_failed',event_data:{notification_type:'employee_invited'} });
-      return response({ success: true, notified, message: action === 'resend' ? 'Invitation resent.' : 'Invitation sent.' });
+      return response({ success: true, notified, message: resendExistingInvitation ? 'Invitation resent.' : 'Invitation sent.' });
     }
 
     if (action === 'delete') {
