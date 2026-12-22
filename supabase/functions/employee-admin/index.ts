@@ -205,8 +205,8 @@ Deno.serve(async (req) => {
     if (req.method !== 'POST' || !origin || new URL(origin).origin !== origin) return response({ error: 'Invalid application configuration.' }, 503);
     if (req.headers.get('origin') !== origin) return response({ error: 'Request origin is not allowed.' }, 403);
     const url = Deno.env.get('SUPABASE_URL');
-    const anonKey = Deno.env.get('SUPABASE_ANON_KEY');
-    const serviceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
+    const anonKey = Deno.env.get('APP_ANON_KEY');
+    const serviceKey = Deno.env.get('APP_SERVICE_ROLE_KEY');
     if (!url || !anonKey || !serviceKey || !profilePool) return response({ error: 'Employee administration is not configured.' }, 503);
     const token = req.headers.get('authorization')?.replace(/^Bearer\s+/i, '');
     if (!token) return response({ error: 'Sign in again to continue.' }, 401);
