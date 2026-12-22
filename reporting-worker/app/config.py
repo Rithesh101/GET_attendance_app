@@ -14,6 +14,7 @@ APPROVED_PROJECT_REFS = {STAGING_PROJECT_REF, REHEARSAL_PROJECT_REF}
 STAGING_DIRECT_HOST = f"db.{STAGING_PROJECT_REF}.supabase.co"
 REHEARSAL_DIRECT_HOST = f"db.{REHEARSAL_PROJECT_REF}.supabase.co"
 STAGING_SESSION_POOLER_HOST = "aws-1-ap-south-1.pooler.supabase.com"
+REHEARSAL_SESSION_POOLER_HOST = "aws-1-ap-southeast-2.pooler.supabase.com"
 EMAIL_RE = re.compile(r"^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?\.[A-Za-z]{2,63}$")
 
 
@@ -71,16 +72,18 @@ class Settings:
                     raise ConfigurationError("Direct staging connections must use the report_worker identity")
                 if port not in (None, 5432):
                     raise ConfigurationError("Direct staging connections must use PostgreSQL port 5432")
-            elif host == STAGING_SESSION_POOLER_HOST and expected_ref == STAGING_PROJECT_REF:
+            elif (host == STAGING_SESSION_POOLER_HOST and expected_ref == STAGING_PROJECT_REF) or (
+                host == REHEARSAL_SESSION_POOLER_HOST and expected_ref == REHEARSAL_PROJECT_REF
+            ):
                 expected_pooler_user = f"report_worker.{expected_ref}"
                 if username != expected_pooler_user:
-                    raise ConfigurationError("Staging Session Pooler connections must use the project-qualified report_worker identity")
+                    raise ConfigurationError("Session Pooler connections must use the project-qualified report_worker identity")
                 if port != 5432:
-                    raise ConfigurationError("Staging Session Pooler connections must use port 5432")
+                    raise ConfigurationError("Session Pooler connections must use port 5432")
                 if parsed.path != "/postgres":
-                    raise ConfigurationError("Staging Session Pooler connections must target the postgres database")
+                    raise ConfigurationError("Session Pooler connections must target the postgres database")
                 if not database_sslrootcert:
-                    raise ConfigurationError("Staging Session Pooler connections require REPORT_DATABASE_SSLROOTCERT")
+                    raise ConfigurationError("Session Pooler connections require REPORT_DATABASE_SSLROOTCERT")
                 ca_path = Path(database_sslrootcert)
                 if not ca_path.is_absolute():
                     raise ConfigurationError("REPORT_DATABASE_SSLROOTCERT must be an absolute path")
