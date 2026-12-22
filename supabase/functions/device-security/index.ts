@@ -10,7 +10,7 @@ const allowedOrigins = new Set([
 const cors = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type', 'Access-Control-Allow-Methods': 'POST, OPTIONS', 'Content-Type': 'application/json' };
 const respond = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: cors });
 const url = Deno.env.get('SUPABASE_URL')!;
-const anon = Deno.env.get('SUPABASE_ANON_KEY') ?? (() => {
+const anon = Deno.env.get('APP_ANON_KEY') ?? Deno.env.get('SUPABASE_ANON_KEY') ?? (() => {
   try {
     const publishableKeys = JSON.parse(Deno.env.get('SUPABASE_PUBLISHABLE_KEYS') ?? '{}');
     return typeof publishableKeys.default === 'string' ? publishableKeys.default : '';
