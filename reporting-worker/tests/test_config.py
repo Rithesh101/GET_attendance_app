@@ -7,6 +7,7 @@ from app.exceptions import ConfigurationError
 
 
 PROJECT_REF = "irsmmxgwzvoxlsmolhjk"
+REHEARSAL_PROJECT_REF = "fntvrfaqxmangctugzhi"
 POOLER_HOST = "aws-1-ap-south-1.pooler.supabase.com"
 
 
@@ -84,6 +85,33 @@ class DatabaseEndpointConfigTests(unittest.TestCase):
         with self.assertRaises(ConfigurationError):
             Settings.from_env(environ=env)
 
+    def test_accepts_pinned_rehearsal_direct_endpoint(self):
+        env = {
+            "REPORT_DATABASE_SSLMODE": "verify-full",
+            "REPORT_EXPECTED_PROJECT_REF": REHEARSAL_PROJECT_REF,
+            "REPORT_DATABASE_URL": (
+                f"postgresql://report_worker:test@db.{REHEARSAL_PROJECT_REF}.supabase.co:5432/postgres"
+            ),
+        }
+        settings = Settings.from_env(environ=env)
+        self.assertEqual(settings.expected_project_ref, REHEARSAL_PROJECT_REF)
+        self.assertEqual(settings.database_sslmode, "verify-full")
+
+    def test_rejects_rehearsal_ref_with_staging_host(self):
+        env = {
+            "REPORT_DATABASE_SSLMODE": "verify-full",
+            "REPORT_EXPECTED_PROJECT_REF": REHEARSAL_PROJECT_REF,
+            "REPORT_DATABASE_URL": (
+                f"postgresql://report_worker:test@db.{PROJECT_REF}.supabase.co:5432/postgres"
+            ),
+        }
+        with self.assertRaises(ConfigurationError):
+            Settings.from_env(environ=env)
+
+    def test_rejects_rehearsal_on_staging_pooler_endpoint(self):
+        env = self.pooler_env(REPORT_EXPECTED_PROJECT_REF=REHEARSAL_PROJECT_REF)
+        with self.assertRaises(ConfigurationError):
+            Settings.from_env(environ=env)
     def test_accepts_existing_direct_staging_endpoint(self):
         env = {
             **self.base_env,
