@@ -5,7 +5,7 @@ declare v_def text; v_start integer; v_end integer;
 begin
  select pg_get_functiondef('reporting_private.enqueue_period(reporting_private.report_type,date,date,uuid)'::regprocedure) into v_def;
  v_start := position('  select c.profile_id into v_admin_id' in v_def);
- v_end := position('  return v_count + v_rows_changed;' in v_def);
+ v_end := position('  return v_count;' in v_def);
  if v_start=0 or v_end=0 then raise exception 'Unexpected enqueue_period definition'; end if;
  v_def := substring(v_def from 1 for v_start-1) || $replacement$
   for v_person in
