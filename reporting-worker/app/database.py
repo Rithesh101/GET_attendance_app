@@ -44,8 +44,24 @@ class Database:
                 except Exception:
                     pass
             # Log only the exception class; never expose DSNs, credentials, or server messages.
+            sqlstate = getattr(exc, "sqlstate", None)
+            errno = getattr(exc, "errno", None)
+            message = str(exc).lower()
+            if "password authentication failed" in message:
+                reason = "authentication_rejected"
+            elif "could not translate host name" in message or "name or service not known" in message or "temporary failure in name resolution" in message:
+                reason = "dns_resolution"
+            elif "timeout expired" in message or "connection timed out" in message:
+                reason = "network_timeout"
+            elif "certificate" in message or "ssl" in message or "tls" in message:
+                reason = "tls_validation"
+            elif "connection refused" in message:
+                reason = "connection_refused"
+            else:
+                reason = "database_connection_or_login"
             raise ConnectionError(
-                f"Could not connect using the restricted report_worker database identity; cause_type={type(exc).__name__}"
+                f"Could not connect using report_worker; cause_type={type(exc).__name__}; "
+                f"reason={reason}; sqlstate={sqlstate or 'none'}; errno={errno or 'none'}"
             ) from None
         return cls(connection)
 
