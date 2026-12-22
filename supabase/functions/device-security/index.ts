@@ -132,6 +132,9 @@ const rpc = async (name: string, p: Record<string, unknown>) => {
 const fromB64url = (s: string) => Uint8Array.from(atob(s.replace(/-/g,'+').replace(/_/g,'/')), c => c.charCodeAt(0));
 const toB64url = (b: Uint8Array) => btoa(String.fromCharCode(...b)).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
 
+// UX/policy guard only: User-Agent strings can be spoofed and are not device attestation.
+const isSmartphoneUserAgent = (value: string) => /iPhone|iPod|Android.*Mobile|Mobile.*Android|Windows Phone/i.test(value);
+
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: cors });
   try {
@@ -179,6 +182,9 @@ Deno.serve(async (req) => {
     const { operation } = body;
 
     if (operation === 'registration-options') {
+      if (!isSmartphoneUserAgent(req.headers.get('user-agent') ?? '')) {
+        return respond({ error: 'Device registration is limited to supported smartphones. Open Office Attendance on your personal iPhone or Android phone.' }, 403);
+      }
       const { data: issued, error } = await rpc('device_server_issue_challenge', { p_user: user.id, p_kind: 'registration', p_action: null });
       if (error) throw error;
       if (issued?.rejected === 'rate_limited') throw new Error('Too many failed device checks. Wait 15 minutes or contact the administrator.');
