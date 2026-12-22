@@ -136,7 +136,7 @@ def build_report(delivery, recipient, rows):
         if not is_admin else ""
     )
     audience_note = (
-        "Team-wide attendance summary for the designated administrator."
+        "Team-wide attendance summary for an active administrator."
         if is_admin else
         "This report contains only your own attendance records."
     )
