@@ -9,7 +9,7 @@ on:
       - ".github/workflows/reporting-worker-tests.yml"
   pull_request:
     branches:
-      - "codex/**"
+      - "main"
     paths:
       - "reporting-worker/**"
       - ".github/workflows/reporting-worker-tests.yml"
