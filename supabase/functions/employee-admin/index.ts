@@ -347,8 +347,8 @@ Deno.serve(async (req) => {
         }).select('*').single();
         if (error) return response({ error: 'An invitation request for this email already exists or could not be created.' }, 409);
         invite = data;
-      } else if (action === 'invite' && invite.invitation_status === 'pending') {
-        return response({ error: 'An invitation is already pending. Use resend after the rate limit.' }, 409);
+      } else if (action === 'invite' && invite.invitation_status === 'pending' && !invite.auth_user_id) {
+        return response({ error: 'This invitation is still being reconciled. Refresh the directory and retry shortly.' }, 409);
       } else if (action === 'invite' && invite.invitation_status === 'failed') {
         const { error } = await admin.from('employee_invitations').update({
           invitation_status: 'inviting', full_name: fullName, department, updated_at: new Date().toISOString(),
@@ -358,7 +358,8 @@ Deno.serve(async (req) => {
       }
 
       let authUserId = invite.auth_user_id as string | null;
-      if (action === 'resend' && authUserId) {
+      const resendExistingInvitation = action === 'resend' || (action === 'invite' && invite?.invitation_status === 'pending' && !!authUserId);
+      if (resendExistingInvitation && authUserId) {
         const { data: authUserResult, error: getUserError } = await admin.auth.admin.getUserById(authUserId);
         if (getUserError || !authUserResult.user || authUserResult.user.email?.toLowerCase() !== email) {
           return response({ error: 'The existing invitation account could not be verified. Reconcile the account before resending.' }, 409);
@@ -434,12 +435,12 @@ Deno.serve(async (req) => {
       if (stateError) return response({ error: 'Invitation was sent but status reconciliation is required.' }, 500);
       await admin.from('employee_admin_audit').insert({
         actor_profile_id: user.id, target_profile_id: authUserId, invitation_id: invite.id,
-        event_type: action === 'resend' ? 'invitation_resent' : 'invitation_created',
+        event_type: resendExistingInvitation ? 'invitation_resent' : 'invitation_created',
       });
       const notified = await sendAdminNotification(admin,user.id,'employee_invited',invite.full_name as string);
       await admin.from('employee_admin_audit').insert({ actor_profile_id:user.id,target_profile_id:authUserId,invitation_id:invite.id,
         event_type:notified?'notification_sent':'notification_not_configured_or_failed',event_data:{notification_type:'employee_invited'} });
-      return response({ success: true, notified, message: action === 'resend' ? 'Invitation resent.' : 'Invitation sent.' });
+      return response({ success: true, notified, message: resendExistingInvitation ? 'Invitation resent.' : 'Invitation sent.' });
     }
 
     if (action === 'delete') {
