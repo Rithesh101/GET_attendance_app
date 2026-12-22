@@ -197,9 +197,14 @@ Deno.serve(async (req) => {
       try { verification = await verifyRegistrationResponse({ response: body.response, expectedChallenge: challengeRow.challenge, expectedOrigin: requestOrigin, expectedRPID: rpID, requireUserVerification: true }); }
       catch { console.error('WebAuthn registration verification rejected.'); throw new Error('This smartphone could not complete secure device verification. Please try again or contact the administrator.'); }
       const info = verification.registrationInfo;
+      const deviceType = info?.credentialDeviceType;
+      const backupEligible = deviceType === 'multiDevice';
+      const backedUp = info?.credentialBackedUp === true;
       if (!verification.verified || !info || !info.credential
-        || info.credentialDeviceType !== 'singleDevice'
-        || info.credentialBackedUp) {
+        || !['singleDevice', 'multiDevice'].includes(deviceType)
+        || (deviceType === 'singleDevice' && (backupEligible || backedUp))
+        || (deviceType === 'multiDevice' && !backupEligible)
+        || (backedUp && !backupEligible)) {
         await rpc('device_server_audit', { p_user: user.id, p_event: 'unsupported_authenticator', p_detail: 'Unsupported or inconsistent authenticator backup state' });
         return respond({ error: 'This authenticator could not be verified. Use a supported passkey on your smartphone and try again.' }, 422);
       }
@@ -209,9 +214,9 @@ Deno.serve(async (req) => {
         publicKey: toB64url(info.credential.publicKey),
         counter: info.credential.counter,
         transports: body.response.response.transports || [],
-        deviceType: info.credentialDeviceType,
-        backupEligible: info.credentialDeviceType === 'multiDevice',
-        backedUp: info.credentialBackedUp
+        deviceType,
+        backupEligible,
+        backedUp
       };
       const { error: storeError } = await rpc('device_server_store_registration', { p_user: user.id, p_challenge_id: body.challengeId, p_credential: credential, p_label: String(body.label || 'Personal smartphone').slice(0,80) });
       if (storeError) throw storeError;
