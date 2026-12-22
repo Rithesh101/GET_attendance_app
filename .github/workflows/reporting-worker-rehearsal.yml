@@ -35,6 +35,7 @@ jobs:
       REPORT_DATABASE_URL: ${{ secrets.REPORT_DATABASE_URL }}
       REPORT_EXPECTED_PROJECT_REF: fntvrfaqxmangctugzhi
       REPORT_DATABASE_SSLMODE: verify-full
+      REPORT_DATABASE_SSLROOTCERT: /etc/ssl/certs/ca-certificates.crt
       REPORT_SMTP_HOST: smtp.gmail.com
       REPORT_SMTP_PORT: "587"
       REPORT_JOB_NAME: github-rehearsal
