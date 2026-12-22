@@ -360,27 +360,37 @@ Deno.serve(async (req) => {
       let authUserId = invite.auth_user_id as string | null;
       if (action === 'resend' && authUserId) {
         const { data: authUserResult, error: getUserError } = await admin.auth.admin.getUserById(authUserId);
-        if (getUserError || !authUserResult.user || authUserResult.user.email_confirmed_at) {
-          return response({ error: 'This invitation cannot be resent. Refresh the employee directory and reconcile the account.' }, 409);
+        if (getUserError || !authUserResult.user || authUserResult.user.email?.toLowerCase() !== email) {
+          return response({ error: 'The existing invitation account could not be verified. Reconcile the account before resending.' }, 409);
         }
-        // Invited users must receive an invite link, not a signup resend link.
-        // Supabase's resend endpoint only supports signup/email-change flows.
+        // A confirmed-but-unaccepted account must use a fresh magic link:
+        // Supabase will not issue another invite link to an already-confirmed user.
+        // Unconfirmed accounts receive an invite link, with magic-link fallback.
         const linkOptions = {
           redirectTo: appUrl('/welcome'),
           data: { invitation_id: invite.id, full_name: fullName },
         };
-        // Some Auth deployments reject a second invite link for an existing
-        // unconfirmed Auth user. Try invite first, then a magic link for that
-        // same existing account; both are delivered through the configured SMTP.
-        let { data: generated, error: linkError } = await admin.auth.admin.generateLink({
-          type: 'invite', email, options: linkOptions,
-        });
-        if (linkError || !generated?.properties?.action_link) {
-          const fallback = await admin.auth.admin.generateLink({
+        let generated;
+        let linkError;
+        if (authUserResult.user.email_confirmed_at) {
+          const fresh = await admin.auth.admin.generateLink({
             type: 'magiclink', email, options: linkOptions,
           });
-          generated = fallback.data;
-          linkError = fallback.error;
+          generated = fresh.data;
+          linkError = fresh.error;
+        } else {
+          const fresh = await admin.auth.admin.generateLink({
+            type: 'invite', email, options: linkOptions,
+          });
+          generated = fresh.data;
+          linkError = fresh.error;
+          if (linkError || !generated?.properties?.action_link) {
+            const fallback = await admin.auth.admin.generateLink({
+              type: 'magiclink', email, options: linkOptions,
+            });
+            generated = fallback.data;
+            linkError = fallback.error;
+          }
         }
         const actionLink = generated?.properties?.action_link;
         if (linkError || !actionLink) return response({ error: 'A fresh invitation link could not be generated. Please retry or reconcile this invitation.' }, 502);
