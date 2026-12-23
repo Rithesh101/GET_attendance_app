@@ -1,0 +1,53 @@
+name: PWA production release checks
+
+on:
+  push:
+    branches:
+      - codex/device-security-controlled-enrollment-2026-12-21
+      - codex/production-release-prep-2026-12-20
+      - main
+    paths:
+      - "src/**"
+      - "scripts/**"
+      - "tests/**"
+      - "package.json"
+      - "package-lock.json"
+      - "vite.config.js"
+      - "supabase/**"
+      - "docs/**"
+      - ".github/workflows/pwa-production-checks.yml"
+  pull_request:
+    branches:
+      - main
+      - codex/production-release-prep-2026-12-20
+    paths:
+      - "src/**"
+      - "scripts/**"
+      - "tests/**"
+      - "package.json"
+      - "package-lock.json"
+      - "vite.config.js"
+      - "supabase/**"
+      - "docs/**"
+      - ".github/workflows/pwa-production-checks.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  test-and-build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      - name: Verify production target and build
+        run: npm run build:production
+        env:
+          VITE_SUPABASE_URL: https://hvncsmosxmyrnrwrouao.supabase.co
+          VITE_SUPABASE_ANON_KEY: ci-public-placeholder-key
+          VITE_DEVICE_SECURITY_MODE: enrollment
