@@ -6,19 +6,23 @@
   "scripts": {
     "dev": "vite --host 0.0.0.0",
     "build": "vite build",
-    "build:staging": "vite build",
-    "build:rehearsal": "vite build",
-    "preview": "vite preview --host 0.0.0.0"
+    "build:staging": "node scripts/assert-staging-target.js && vite build --mode staging",
+    "build:production": "node scripts/assert-production-target.js && vite build --mode production",
+    "preview": "vite preview --host 0.0.0.0",
+    "test": "node --test",
+    "build:rehearsal": "node scripts/assert-rehearsal-target.js && vite build --mode rehearsal"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.57.0",
     "leaflet": "^1.9.4",
     "lucide-react": "^0.468.0",
     "react": "^18.3.1",
-    "react-dom": "^18.3.1"
+    "react-dom": "^18.3.1",
+    "chart.js": "^4.5.1"
   },
   "devDependencies": {
     "@vitejs/plugin-react": "^4.3.4",
+    "supabase": "^3.5.0",
     "vite": "^6.0.7"
   }
 }
