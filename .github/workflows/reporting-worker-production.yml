@@ -28,7 +28,6 @@ concurrency:
 
 jobs:
   scheduled-delivery:
-    if: github.event_name == 'schedule' && vars.REPORTING_RELEASE_ENABLED == 'true'
     name: Scheduled queue processing
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -38,6 +37,7 @@ jobs:
         working-directory: reporting-worker
     env:
       REPORT_DATABASE_URL: ${{ secrets.REPORT_DATABASE_URL }}
+      REPORTING_RELEASE_ENABLED: ${{ vars.REPORTING_RELEASE_ENABLED }}
       REPORT_EXPECTED_PROJECT_REF: hvncsmosxmyrnrwrouao
       REPORT_DATABASE_SSLMODE: verify-full
       REPORT_DATABASE_SSLROOTCERT: ${{ github.workspace }}/reporting-worker/certs/supabase-root-2021.crt
@@ -49,6 +49,12 @@ jobs:
       REPORT_JOB_NAME: github-production-scheduled
       REPORT_MAX_RUNTIME_SECONDS: "240"
     steps:
+      - name: Verify production release gate
+        run: |
+          if [ "$REPORTING_RELEASE_ENABLED" != "true" ]; then
+            echo "Production reporting is disabled; no delivery work will run."
+            exit 1
+          fi
       - name: Checkout approved worker
         uses: actions/checkout@v4
         with:
