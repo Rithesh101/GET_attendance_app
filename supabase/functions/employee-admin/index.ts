@@ -483,8 +483,8 @@ Deno.serve(async (req) => {
         return response({ error: 'Administrator accounts cannot be deleted here. Transfer administrator responsibility and change the account role first.' }, 409);
       }
       await admin.from('employee_admin_audit').insert({
-        actor_profile_id: user.id, target_profile_id: targetId, event_type: 'employee_deleted',
-        reason, event_data: { email: target.email, full_name: target.full_name },
+        actor_profile_id: user.id, target_profile_id: null, event_type: 'employee_deleted',
+        reason, event_data: { deleted_profile_id: targetId, email: target.email, full_name: target.full_name },
       });
       const { error: deleteError } = await admin.auth.admin.deleteUser(targetId);
       if (deleteError) return response({ error: 'The employee Auth account could not be deleted. No account removal was completed.' }, 409);
