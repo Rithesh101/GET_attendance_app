@@ -216,3 +216,7 @@
  .form-actions button{width:100%;min-width:0}
 }
 .danger-button{border:1px solid #f2caca;background:#fff4f4;color:#b42318;border-radius:8px;padding:7px 9px;font-size:10px;font-weight:700;white-space:nowrap}.danger-button:hover:not(:disabled){background:#ffe8e8;border-color:#e8aaaa}
+
+/* Keep the attendance-log search icon and input vertically aligned inside one control. */
+.analytics-filters>label.analytics-search{display:flex;align-items:center;gap:8px;height:40px;min-height:40px;box-sizing:border-box;padding:0 10px;line-height:normal;}
+.analytics-filters>label.analytics-search input{display:block;flex:1;align-self:stretch;height:100%!important;min-height:0;line-height:normal;box-sizing:border-box;vertical-align:middle;}
