@@ -865,7 +865,7 @@ function InvitationLinkScreen({supabase}) {
 }
 function InvitationAcceptanceScreen({supabase,session}) {
   const [fullName,setFullName]=useState(session.user.user_metadata?.full_name||'');
-  const [department,setDepartment]=useState('');
+  const department = 'Technology Solutions';
   const [password,setPassword]=useState('');
   const [confirmation,setConfirmation]=useState('');
   const [busy,setBusy]=useState(false);
@@ -876,7 +876,7 @@ function InvitationAcceptanceScreen({supabase,session}) {
     event.preventDefault();
     const passwordError=validateNewPassword(password,confirmation);
     if(passwordError){setMessage({type:'error',text:passwordError});return;}
-    if(!fullName.trim()||fullName.trim().length>120||department.trim().length>120){setMessage({type:'error',text:'Check your name and department (maximum 120 characters).'});return;}
+    if(!fullName.trim()||fullName.trim().length>120){setMessage({type:'error',text:'Enter your name (maximum 120 characters).'});return;}
     setBusy(true);setMessage({type:'',text:''});
     const {error:authError}=await supabase.auth.updateUser({password});
     if(authError){
@@ -884,7 +884,7 @@ function InvitationAcceptanceScreen({supabase,session}) {
       setMessage({type:'error',text:'Your invitation session is no longer valid or the password could not be updated. If this invitation was already accepted, return to sign in. Otherwise ask your administrator for a fresh invitation.'});
       return;
     }
-    const {data,error}=await supabase.functions.invoke('employee-admin',{body:{action:'accept',full_name:fullName.trim(),department:department.trim()}});
+    const {data,error}=await supabase.functions.invoke('employee-admin',{body:{action:'accept',full_name:fullName.trim(),department}});
     setBusy(false);
     if(error||data?.error){
       setMessage({type:'error',text:data?.error||'Invitation could not be accepted. If your account is already active, return to sign in; otherwise contact your administrator.'});
@@ -1059,7 +1059,7 @@ function EmployeeManagementPanel({employees,invitations,devices,designatedAdminI
   return <>
     <section className="stats-grid"><Stat icon={<Users/>} label="Active employees" value={employees.filter(p=>p.is_active&&p.role==='employee').length}/><Stat icon={<ShieldCheck/>} label="Active administrators" value={activeAdmins.length}/><Stat icon={<Clock3/>} label="Pending invitations" value={invitations.filter(i=>i.invitation_status==='pending').length}/></section>
     <section className="panel"><div className="panel-heading"><div><h2>Invite employee</h2><p className="muted">Employees set their own password after verifying the invitation email.</p></div><button className="secondary" onClick={()=>setInviteOpen(value=>!value)}>{inviteOpen?'Close':'New invitation'}</button></div>
-      {inviteOpen&&<form className="form-grid employee-invite-form" onSubmit={event=>{event.preventDefault();onInvite(inviteDraft);setInviteDraft({full_name:'',email:'',department:''});}}><label>Full name<input required maxLength={120} value={inviteDraft.full_name} onChange={event=>setInviteDraft(v=>({...v,full_name:event.target.value}))}/></label><label>Official company email<input required type="email" value={inviteDraft.email} onChange={event=>setInviteDraft(v=>({...v,email:event.target.value}))}/></label><label>Department<input maxLength={120} value={inviteDraft.department} onChange={event=>setInviteDraft(v=>({...v,department:event.target.value}))}/></label><div className="form-submit"><button className="primary" disabled={busy}>{busy?'Sending…':'Send invitation'}</button></div></form>}
+      {inviteOpen&&<form className="form-grid employee-invite-form" onSubmit={event=>{event.preventDefault();onInvite(inviteDraft);setInviteDraft({full_name:'',email:'',department:''});}}><label>Full name<input required maxLength={120} value={inviteDraft.full_name} onChange={event=>setInviteDraft(v=>({...v,full_name:event.target.value}))}/></label><label>Official company email<input required type="email" value={inviteDraft.email} onChange={event=>setInviteDraft(v=>({...v,email:event.target.value}))}/></label><label>Department<input value="Technology Solutions" readOnly/></label><div className="form-submit"><button className="primary" disabled={busy}>{busy?'Sending…':'Send invitation'}</button></div></form>}
       <p className="tiny muted">The current profiles schema has no employee ID or designation columns. Additional approved fields can be added after the business profile specification is confirmed.</p>
     </section>
     <section className="panel"><div className="panel-heading"><div><h2>Employee directory</h2><p className="muted">{filtered.length} of {employees.length} accounts</p></div></div>
