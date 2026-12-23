@@ -328,7 +328,7 @@ Deno.serve(async (req) => {
     if (action === 'invite' || action === 'resend') {
       const email = typeof input.email === 'string' ? input.email.trim().toLowerCase() : '';
       const fullName = typeof input.full_name === 'string' ? input.full_name.trim() : '';
-      const department = typeof input.department === 'string' ? input.department.trim() : '';
+      const department = 'Technology Solutions';
       if (!validEmail(email) || fullName.length < 1 || fullName.length > 120 || department.length > 120) {
         return response({ error: 'Enter a valid company email, name, and department.' }, 400);
       }
